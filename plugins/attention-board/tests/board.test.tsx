@@ -19,22 +19,32 @@ const BAND = {
   },
 } as const
 
-// The shared board folder, held in memory by file name.
+const BOARD = 'C:/Users/tester/.claude/attention-board/'
+const APP_DATA = 'C:\\Users\\tester\\AppData\\Roaming'
+const ACCOUNT = '11111111-2222-3333-4444-555555555555'
+const ORG = '66666666-7777-8888-9999-000000000000'
+
+// The disk, held in memory: the shared board folder by file name, and any
+// other file (the desktop app's session records) by its full path.
 const fakeDisk = (on: On) => {
-  const files = new Map<string, string>()
+  const board = new Map<string, string>()
+  const other = new Map<string, string>()
+  const inBoard = (path: string) => path.replace(/\\/g, '/').startsWith(BOARD)
   const name = (path: string) => path.split(/[\\/]/).pop() ?? path
   on('fs.write', (_, e) => {
-    expect(e.path.replace(/\\/g, '/')).toContain('C:/Users/tester/.claude/attention-board/')
-    files.set(name(e.path), e.text)
+    expect(inBoard(e.path)).toBe(true)
+    board.set(name(e.path), e.text)
     return { value: undefined }
   })
   on('fs.read', (_, e) => {
-    const text = files.get(name(e.path))
+    const text = inBoard(e.path)
+      ? board.get(name(e.path))
+      : other.get(e.path.replace(/\\/g, '/'))
     if (text === undefined) throw new Error('ENOENT')
     return { value: text }
   })
   on('fs.list', () => ({
-    value: [...files.keys()].map(file => ({
+    value: [...board.keys()].map(file => ({
       name: file,
       kind: 'file' as const,
       size: 1,
@@ -43,25 +53,23 @@ const fakeDisk = (on: On) => {
     })),
   }))
 
-  return files
+  return { board, other }
 }
 
-const engine = (on: On, now: number) => {
+// The engine beneath the mod; `vars` are environment variables beyond a
+// Windows home with no CLAUDE_CONFIG_DIR.
+const engine = (on: On, now: number, vars: Record<string, string> = {}) => {
+  const all: Record<string, string> = { USERPROFILE: 'C:\\Users\\tester', ...vars }
   on('session.id', () => ({ value: 'me' }))
-  // A Windows home and no CLAUDE_CONFIG_DIR: the board sits in ~/.claude.
-  on('env.get', (_, e) => ({
-    value: e.name === 'USERPROFILE' ? 'C:\\Users\\tester' : undefined,
-  }))
+  on('env.get', (_, e) => ({ value: all[e.name] }))
   on('clock.now', () => ({ value: now }))
   on('clock.every', () => ({ deny: 'no timers in this test' }))
-  on('command.register', () => ({ value: { command: 'board' } }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
 }
 
 const other = (status: Entry['status'], since: number): Entry => ({
   id: 'other',
-  label: 'review-482',
-  topic: 'Review PR 482',
+  label: 'Review: auth refactor',
   cwd: '/work/review-482',
   status,
   detail: 'Bash',
@@ -71,28 +79,57 @@ const other = (status: Entry['status'], since: number): Entry => ({
 
 const start = { cwd: '/work/my-feature', surface: 'desktop', isInteractive: true } as const
 
+const mine = (board: Map<string, string>) =>
+  JSON.parse(board.get('me.json') ?? '{}') as Entry
+
 test('another session waiting on approval shows in the band; this one does not', async ($, on) => {
-  const files = fakeDisk(on)
+  const { board } = fakeDisk(on)
   engine(on, 1_000)
-  files.set('other.json', JSON.stringify(other('approval', 1_000)))
+  board.set('other.json', JSON.stringify(other('approval', 1_000)))
 
   await $.session.start(start)
-
-  const mine = JSON.parse(files.get('me.json') ?? '{}') as Entry
-  expect(mine.label).toBe('my-feature')
-  expect(mine.status).toBe('idle')
+  expect(mine(board).label).toBe('my-feature')
 
   for (const surface of ['terminal', 'desktop'] as const) {
     const ui = await $.ui.mount({ ...BAND, surface })
-    expect((await ui.find({ type: 'Text', text: /review-482/ }))?.text).toBe('review-482')
-    expect((await ui.find({ type: 'Text', text: /approval/ }))?.text).toBe(' (needs approval, 0s)')
+    expect((await ui.find({ type: 'Text', text: /auth refactor/ }))?.text).toBe(
+      'Review: auth refactor',
+    )
+    expect((await ui.find({ type: 'Text', text: /approval/ }))?.text).toBe(
+      ' (needs approval, 0s)',
+    )
     expect(await ui.find({ type: 'Text', text: /my-feature/ })).toBeUndefined()
     await ui.unmount()
   }
 })
 
-test('clicking a finished session opens it in the app and marks it seen', async ($, on) => {
-  const files = fakeDisk(on)
+test('a session that is working or idle stays out of the band', async ($, on) => {
+  const { board } = fakeDisk(on)
+  engine(on, 1_000)
+  board.set('other.json', JSON.stringify(other('idle', 900)))
+  board.set('third.json', JSON.stringify({ ...other('working', 900), id: 'third' }))
+
+  await $.session.start(start)
+
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  expect(await ui.find({ type: 'Text', text: /Waiting on you/ })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('a session gone quiet for over 90s is left off', async ($, on) => {
+  const { board } = fakeDisk(on)
+  engine(on, 200_000)
+  board.set('other.json', JSON.stringify(other('approval', 1_000)))
+
+  await $.session.start(start)
+
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  expect(await ui.find({ type: 'Text', text: /auth refactor/ })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('clicking a waiting session opens it in the app', async ($, on) => {
+  const { board } = fakeDisk(on)
   engine(on, 1_000)
   const opened: string[][] = []
   on('process.run', (_, e) => {
@@ -106,7 +143,7 @@ test('clicking a finished session opens it in the app and marks it seen', async 
     }
     return { value }
   })
-  files.set('other.json', JSON.stringify({ ...other('done', 900), hostId: 'local_ab12-cd34' }))
+  board.set('other.json', JSON.stringify({ ...other('question', 900), hostId: 'local_ab12-cd34' }))
 
   await $.session.start({ ...start, cwd: 'C:\\work\\my-feature' })
 
@@ -118,39 +155,28 @@ test('clicking a finished session opens it in the app and marks it seen', async 
   const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
   await ui.press({ key: 'go-other' })
   expect(opened).toEqual([['explorer.exe', 'claude://claude.ai/epitaxy/local_ab12-cd34']])
-  expect(JSON.parse(files.get('seen.json') ?? '{}')).toEqual({ other: 900 })
   await ui.unmount()
 })
 
-test('a finished session leaves the band once marked seen', async ($, on) => {
-  const files = fakeDisk(on)
-  engine(on, 1_000)
-  files.set('other.json', JSON.stringify(other('done', 900)))
+test('a session the app runs takes its sidebar name', async ($, on) => {
+  const { board, other: files } = fakeDisk(on)
+  engine(on, 1_000, {
+    CLAUDE_CODE_HOST_SESSION_ID: 'local_ab12-cd34',
+    CLAUDE_CODE_ACCOUNT_UUID: ACCOUNT,
+    CLAUDE_CODE_ORGANIZATION_UUID: ORG,
+    APPDATA: APP_DATA,
+  })
+  const record = `${APP_DATA.replace(/\\/g, '/')}/Claude/claude-code-sessions/${ACCOUNT}/${ORG}/local_ab12-cd34.json`
+  files.set(record, JSON.stringify({ sessionId: 'local_ab12-cd34', title: 'Mods for Claude Code Desktop' }))
 
   await $.session.start(start)
 
-  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
-  expect((await ui.find({ type: 'Text', text: /finished/ }))?.text).toBe(' (finished, 0s)')
-  await ui.press({ key: 'clear' })
-  expect(JSON.parse(files.get('seen.json') ?? '{}')).toEqual({ other: 900 })
-  expect(await ui.find({ type: 'Text', text: /review-482/ })).toBeUndefined()
-  await ui.unmount()
-})
-
-test('a session gone quiet for over 90s is left off', async ($, on) => {
-  const files = fakeDisk(on)
-  engine(on, 200_000)
-  files.set('other.json', JSON.stringify(other('approval', 1_000)))
-
-  await $.session.start(start)
-
-  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
-  expect(await ui.find({ type: 'Text', text: /review-482/ })).toBeUndefined()
-  await ui.unmount()
+  expect(mine(board).label).toBe('Mods for Claude Code Desktop')
+  expect(mine(board).hostId).toBe('local_ab12-cd34')
 })
 
 test('a permission prompt marks this session as needing approval', async ($, on) => {
-  const files = fakeDisk(on)
+  const { board } = fakeDisk(on)
   engine(on, 3_000)
   // Stands for the dialog: no settings hook decides, so a person is asked.
   on('classic.PermissionRequest', () => ({}))
@@ -161,17 +187,16 @@ test('a permission prompt marks this session as needing approval', async ($, on)
     tool_input: { command: 'git push' },
   })
 
-  const mine = JSON.parse(files.get('me.json') ?? '{}') as Entry
-  expect(mine.status).toBe('approval')
-  expect(mine.detail).toBe('Bash')
+  expect(mine(board).status).toBe('approval')
+  expect(mine(board).detail).toBe('Bash')
 })
 
 test('a question to you shows, and clears once answered', async ($, on) => {
-  const files = fakeDisk(on)
+  const { board } = fakeDisk(on)
   engine(on, 3_000)
   let during = ''
   on('tool.call', () => {
-    during = (JSON.parse(files.get('me.json') ?? '{}') as Entry).status
+    during = mine(board).status
     return { result: {} }
   })
 
@@ -179,19 +204,19 @@ test('a question to you shows, and clears once answered', async ($, on) => {
   await $.tool.call({ tool: 'AskUserQuestion', questions: [] })
 
   expect(during).toBe('question')
-  expect((JSON.parse(files.get('me.json') ?? '{}') as Entry).status).toBe('working')
+  expect(mine(board).status).toBe('working')
 })
 
-test('a turn ending marks this session finished with the answer\'s first line', async ($, on) => {
-  const files = fakeDisk(on)
+test('a turn ending leaves this session idle, not waiting', async ($, on) => {
+  const { board } = fakeDisk(on)
   engine(on, 2_000)
-  const answer = '\nAll tests pass.\nMore detail here.'
+  const answer = 'All tests pass.'
   on('turn.start', () => ({ turnId: 't1' }))
   on('turn.complete', () => ({ text: answer }))
 
   await $.session.start(start)
   await $.turn.start({ text: 'Run the test suite please', turnId: 't1' })
-  expect((JSON.parse(files.get('me.json') ?? '{}') as Entry).status).toBe('working')
+  expect(mine(board).status).toBe('working')
 
   await $.turn.complete({
     reason: 'answer',
@@ -201,8 +226,5 @@ test('a turn ending marks this session finished with the answer\'s first line', 
     isAborted: false,
   })
 
-  const mine = JSON.parse(files.get('me.json') ?? '{}') as Entry
-  expect(mine.status).toBe('done')
-  expect(mine.detail).toBe('All tests pass.')
-  expect(mine.topic).toBe('Run the test suite please')
+  expect(mine(board).status).toBe('idle')
 })

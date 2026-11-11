@@ -4,7 +4,7 @@ My own Claude Code mods and skills, kept in one private repository so every comp
 
 | Plugin | What it does |
 | --- | --- |
-| `attention-board` | A band above the prompt listing the other sessions that need you (approval, a question, finished), and a `/board` pane of every session. Click a session's name to open it. `/board-label <name>` names a session. |
+| `attention-board` | A band above the prompt listing the other sessions waiting on your input (a permission to grant, a question, a plan to approve), by their sidebar names. Click a name to open that session. |
 
 ## Install on a computer
 

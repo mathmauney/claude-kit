@@ -6,41 +6,27 @@ import type { BoardRow, Entry, Status } from '../types'
 // Every session that runs this mod writes its own file into one shared folder
 // under ~/.claude/attention-board/, and every session reads the whole folder
 // back on a timer. One file per session means no two sessions ever write the
-// same file, except seen.json, which only a button press writes.
+// same file. The band above the prompt lists the other sessions waiting on
+// your input: a permission to grant, a question to answer or a plan to approve.
 
-const PANE = 'attention-board'
 const rows = atom({ plugin: 'attention-board', key: 'rows' } as const, [], {
-  shape: 'rows-1',
+  shape: 'rows-2',
 })
 
 const REFRESH_MS = 3_000
 const HEARTBEAT_MS = 20_000
 // A session that has not written for this long was closed without saying so.
 const STALE_MS = 90_000
+// How often a session looks up its own sidebar name, to follow renames.
+const TITLE_MS = 15_000
 
-const ORDER: Record<Status, number> = {
-  approval: 0,
-  question: 1,
-  done: 2,
-  working: 3,
-  idle: 4,
-  ended: 5,
-}
-
-const LOOK: Record<Status, { word: string; color: string }> = {
+const LOOK: Record<'approval' | 'question', { word: string; color: string }> = {
   approval: { word: 'needs approval', color: 'error' },
   question: { word: 'has a question', color: 'warning' },
-  done: { word: 'finished', color: 'success' },
-  working: { word: 'working', color: 'inactive' },
-  idle: { word: 'idle', color: 'inactive' },
-  ended: { word: 'ended', color: 'inactive' },
 }
 
-const NEEDS_YOU = (row: BoardRow) =>
-  !row.isSelf &&
-  (row.status === 'approval' ||
-    row.status === 'question' ||
-    (row.status === 'done' && !row.isSeen))
+const needsYou = (row: BoardRow): row is BoardRow & { status: 'approval' | 'question' } =>
+  !row.isSelf && (row.status === 'approval' || row.status === 'question')
 
 // The desktop app opens a session from a link of this form.
 const sessionLink = (hostId: string | undefined) =>
@@ -65,31 +51,68 @@ const age = (ms: number) => {
   return `${Math.round(s / 3600)}h`
 }
 
-// The shared folder: attention-board/ in Claude Code's config folder, the same
-// for every copy of the mod wherever it is installed from.
-async function findBoardDir($: EngineInterface) {
-  const read = (value: Promise<string | undefined>) => value.catch(() => undefined)
-  const config = await read($.env.get('CLAUDE_CONFIG_DIR'))
-  if (config !== undefined && config !== '') {
-    return `${config.replace(/\\/g, '/')}/attention-board`
-  }
-  const home =
-    (await read($.env.get('USERPROFILE'))) ?? (await read($.env.get('HOME')))
-  if (home !== undefined && home !== '') {
-    return `${home.replace(/\\/g, '/')}/.claude/attention-board`
-  }
-  // No home known: fall back to the config folder the mod sits under.
-  const root = $.plugin.root.replace(/\\/g, '/')
-  const at = root.indexOf('/.claude/')
+const isId = (value: string | undefined): value is string =>
+  value !== undefined && /^[0-9a-f-]{8,}$/i.test(value)
 
-  return at === -1 ? `${root}/board` : `${root.slice(0, at)}/.claude/attention-board`
-}
+const slashes = (path: string) => path.replace(/\\/g, '/')
+
+const env = (value: Promise<string | undefined>) => value.catch(() => undefined)
 
 let dir = ''
 let me: Entry | null = null
 let lastDrawn = ''
 let timers: Array<{ cancel: () => void }> = []
+// Where the desktop app keeps this session's record, holding its sidebar name.
+let titleFile: string | undefined
+// When the sidebar name was last looked up; undefined looks it up at once.
+let titleReadAt: number | undefined
 
+// The shared folder: attention-board/ in Claude Code's config folder, the same
+// for every copy of the mod wherever it is installed from.
+async function findBoardDir($: EngineInterface) {
+  const config = await env($.env.get('CLAUDE_CONFIG_DIR'))
+  if (config !== undefined && config !== '') return `${slashes(config)}/attention-board`
+  const home = (await env($.env.get('USERPROFILE'))) ?? (await env($.env.get('HOME')))
+  if (home !== undefined && home !== '') return `${slashes(home)}/.claude/attention-board`
+  // No home known: fall back to the config folder the mod sits under.
+  const root = slashes($.plugin.root)
+  const at = root.indexOf('/.claude/')
+
+  return at === -1 ? `${root}/board` : `${root.slice(0, at)}/.claude/attention-board`
+}
+
+// The desktop app's record of a session sits at
+// <app data>/Claude/claude-code-sessions/<account>/<organization>/<session>.json.
+// A session the app does not run (a terminal) has none and keeps its folder name.
+async function findTitleFile($: EngineInterface, hostId: string | undefined) {
+  if (sessionLink(hostId) === undefined) return undefined
+  const account = await env($.env.get('CLAUDE_CODE_ACCOUNT_UUID'))
+  const org = await env($.env.get('CLAUDE_CODE_ORGANIZATION_UUID'))
+  if (!isId(account) || !isId(org)) return undefined
+  const appData = await env($.env.get('APPDATA'))
+  const home = await env($.env.get('HOME'))
+  const base =
+    appData !== undefined && appData !== ''
+      ? slashes(appData)
+      : home !== undefined && home !== ''
+        ? `${slashes(home)}/Library/Application Support`
+        : undefined
+  if (base === undefined) return undefined
+
+  return `${base}/Claude/claude-code-sessions/${account}/${org}/${hostId}.json`
+}
+
+async function sidebarTitle($: EngineInterface) {
+  if (titleFile === undefined) return undefined
+  try {
+    const record = JSON.parse(await $.fs.read(titleFile)) as { title?: unknown }
+    return typeof record.title === 'string' && record.title.trim() !== ''
+      ? firstLine(record.title, 50)
+      : undefined
+  } catch {
+    return undefined
+  }
+}
 
 async function save($: EngineInterface, patch: Partial<Entry> = {}) {
   if (me === null) return
@@ -97,7 +120,12 @@ async function save($: EngineInterface, patch: Partial<Entry> = {}) {
   const id = await $.session.id()
   if (id !== me.id) {
     // A /clear: the conversation goes on under a new id.
-    me = { ...me, id, topic: '', status: 'idle', detail: '', since: now }
+    me = { ...me, id, status: 'idle', detail: '', since: now }
+  }
+  if (titleReadAt === undefined || now - titleReadAt >= TITLE_MS) {
+    titleReadAt = now
+    const title = await sidebarTitle($)
+    if (title !== undefined) me = { ...me, label: title }
   }
   const isNewStatus = patch.status !== undefined && patch.status !== me.status
   me = { ...me, ...patch, heartbeat: now, since: isNewStatus ? now : me.since }
@@ -110,22 +138,13 @@ async function note($: EngineInterface, patch: Partial<Entry>) {
   try {
     await save($, patch)
   } catch {
-    // The board misses one update; the next heartbeat or event catches up.
-  }
-}
-
-async function readSeen($: EngineInterface): Promise<Record<string, number>> {
-  try {
-    return JSON.parse(await $.fs.read(`${dir}/seen.json`)) as Record<string, number>
-  } catch {
-    return {}
+    // The band misses one update; the next heartbeat or event catches up.
   }
 }
 
 async function refresh($: EngineInterface) {
   if (dir === '' || me === null) return
   const now = await $.clock.now()
-  const seen = await readSeen($)
   let files: Array<{ name: string; kind: string }> = []
   try {
     files = await $.fs.list(dir)
@@ -134,6 +153,7 @@ async function refresh($: EngineInterface) {
   }
   const found: BoardRow[] = []
   for (const file of files) {
+    // seen.json is left from an earlier version of the mod.
     if (file.kind !== 'file' || !file.name.endsWith('.json') || file.name === 'seen.json') {
       continue
     }
@@ -143,14 +163,15 @@ async function refresh($: EngineInterface) {
       if (!isSelf && (entry.status === 'ended' || now - entry.heartbeat > STALE_MS)) {
         continue
       }
-      found.push({ ...entry, isSelf, isSeen: seen[entry.id] === entry.since })
+      found.push({ ...entry, isSelf })
     } catch {
       // A file caught mid-write, or not ours: skip it this round.
     }
   }
-  found.sort(
-    (a, b) => ORDER[a.status] - ORDER[b.status] || b.since - a.since,
-  )
+  // Approvals first, then questions; the longest waiting first within each.
+  const rank = (row: BoardRow) =>
+    row.status === 'approval' ? 0 : row.status === 'question' ? 1 : 2
+  found.sort((a, b) => rank(a) - rank(b) || a.since - b.since)
   const drawn = JSON.stringify(found)
   if (drawn !== lastDrawn) {
     lastDrawn = drawn
@@ -158,18 +179,8 @@ async function refresh($: EngineInterface) {
   }
 }
 
-async function markSeen($: EngineInterface, ids: string[]) {
-  const list = await read($, rows)
-  const seen = await readSeen($)
-  for (const row of list) {
-    if (ids.includes(row.id)) seen[row.id] = row.since
-  }
-  await $.fs.write(`${dir}/seen.json`, JSON.stringify(seen))
-  await refresh($)
-}
-
 // Opens a session in the desktop app: the OS hands the claude:// link to the
-// app, which switches to that session. Opening a finished one counts as seeing it.
+// app, which switches to that session.
 async function openSession($: EngineInterface, row: BoardRow) {
   const url = sessionLink(row.hostId)
   if (url === undefined) return
@@ -177,22 +188,16 @@ async function openSession($: EngineInterface, row: BoardRow) {
   const tries: string[][] = /^[A-Za-z]:[\\/]/.test(cwd)
     ? [['explorer.exe', url]]
     : [['open', url], ['xdg-open', url]]
-  let isOpened = false
   for (const argv of tries) {
     try {
       // explorer.exe exits 1 even when it opened the link, so any exit counts.
       await $.process.run(argv, { timeoutMs: 10_000 })
-      isOpened = true
-      break
+      return
     } catch {
       // That opener is not on this machine: try the next.
     }
   }
-  if (!isOpened) {
-    $.ui.toast(`Could not open ${row.label}`)
-    return
-  }
-  if (row.status === 'done' && !row.isSeen) await markSeen($, [row.id])
+  $.ui.toast(`Could not open ${row.label}`)
 }
 
 export const register: Register = on => {
@@ -201,36 +206,26 @@ export const register: Register = on => {
     dir = await findBoardDir($)
     const id = await $.session.id()
     const now = await $.clock.now()
+    // Set only where the desktop app runs the session.
+    const hostId = await env($.env.get('CLAUDE_CODE_HOST_SESSION_ID'))
+    titleFile = await findTitleFile($, hostId)
+    titleReadAt = undefined
     let kept: Entry | null = null
     try {
       kept = JSON.parse(await $.fs.read(`${dir}/${id}.json`)) as Entry
     } catch {
       kept = null
     }
-    if (kept !== null && kept.topic.startsWith('<')) kept = { ...kept, topic: '' }
-    // Set only where the desktop app runs the session.
-    const hostId = await $.env.get('CLAUDE_CODE_HOST_SESSION_ID').catch(() => undefined)
-    if (kept !== null) kept = { ...kept, hostId }
-    me = kept ?? {
+    me = {
       id,
-      label: baseName(e.cwd),
-      topic: '',
+      label: kept?.label ?? baseName(e.cwd),
       cwd: e.cwd,
       hostId,
-      status: 'idle',
-      detail: '',
-      since: now,
+      status: kept?.status ?? 'idle',
+      detail: kept?.detail ?? '',
+      since: kept?.since ?? now,
       heartbeat: now,
     }
-
-    await $.command.register({
-      name: 'board',
-      description: 'Open the board of sessions waiting on you',
-    })
-    await $.command.register({
-      name: 'board-label',
-      description: 'Name this session on the board, e.g. /board-label Review: auth refactor',
-    })
 
     for (const timer of timers) timer.cancel()
     timers = [
@@ -242,46 +237,16 @@ export const register: Register = on => {
     return started
   })
 
-  on('command.run', { command: 'board' }, async $ => {
-    await refresh($)
-    await $.ui.open({ id: PANE, title: 'Sessions' })
-
-    return { text: 'Board opened.' }
-  })
-
-  on('command.run', { command: 'board-label' }, async ($, e) => {
-    const label = e.args.trim()
-    if (label === '') {
-      return { text: `This session shows on the board as "${me?.label ?? ''}". Add a name to change it.` }
-    }
-    await note($, { label: firstLine(label, 50) })
-
-    return { text: `This session now shows on the board as "${label}".` }
-  })
-
   on('turn.start', async ($, e, next) => {
     const started = await next(e)
-    if (e.agentId === undefined && me !== null) {
-      // A turn the app or a notification starts opens with a tag, not your words.
-      const isTyped = e.text.trim() !== '' && !e.text.trimStart().startsWith('<')
-      const topic = me.topic === '' && isTyped ? firstLine(e.text, 60) : me.topic
-      await note($, { status: 'working', detail: '', topic })
-    }
+    if (e.agentId === undefined) await note($, { status: 'working', detail: '' })
 
     return started
   })
 
   on('turn.complete', async ($, e, next) => {
     const done = await next(e)
-    if (e.agentId === undefined) {
-      if (e.reason === 'aborted') {
-        await note($, { status: 'idle', detail: 'interrupted' })
-      } else if (e.reason === 'error') {
-        await note($, { status: 'done', detail: 'stopped on an API error' })
-      } else {
-        await note($, { status: 'done', detail: firstLine(done.text, 90) })
-      }
-    }
+    if (e.agentId === undefined) await note($, { status: 'idle', detail: '' })
 
     return done
   })
@@ -309,21 +274,21 @@ export const register: Register = on => {
 
   on('session.end', async ($, e, next) => {
     if (me !== null && e.sessionId === me.id) {
-      await note($, { status: 'ended' }).catch(() => undefined)
+      const ended: Status = 'ended'
+      await note($, { status: ended })
     }
 
     return next(e)
   })
 
-  // The band above the prompt: only the other sessions that need you.
+  // The band above the prompt: only the other sessions waiting on your input.
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
-    const waiting = (await read($, rows)).filter(NEEDS_YOU)
+    const waiting = (await read($, rows)).filter(needsYou)
     if (e.props.hasSurvey || waiting.length === 0) {
       return next(e)
     }
     const { Box, Button, Text } = $.ui.resolve(e)
     const now = await $.clock.now()
-    const finished = waiting.filter(row => row.status === 'done').map(row => row.id)
 
     return (
       <Box flexDirection="row" flexWrap="wrap" gap={1}>
@@ -346,56 +311,6 @@ export const register: Register = on => {
           </Box>
         ))}
         {waiting.length > 5 && <Text dimColor>+{waiting.length - 5} more</Text>}
-        <Button
-          key="open"
-          label="Board"
-          onPress={() => $.ui.open({ id: PANE, title: 'Sessions' })}
-        />
-        {finished.length > 0 && (
-          <Button key="clear" label="Seen" onPress={() => markSeen($, finished)} />
-        )}
-      </Box>
-    )
-  })
-
-  // The full board, as a pane.
-  on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
-    const { Box, Button, Text } = $.ui.resolve(e)
-    const list = await read($, rows)
-    const now = await $.clock.now()
-
-    return (
-      <Box flexDirection="column" gap={1}>
-        {list.length === 0 && <Text dimColor>No sessions with this mod are open.</Text>}
-        {list.map(row => (
-          <Box flexDirection="column">
-            <Box flexDirection="row" gap={1}>
-              {sessionLink(row.hostId) === undefined || row.isSelf ? (
-                <Text weight="semibold">
-                  {row.label}
-                  {row.isSelf ? ' (this session)' : ''}
-                </Text>
-              ) : (
-                <Button
-                  key={`open-${row.id}`}
-                  plain
-                  label={row.label}
-                  onPress={() => openSession($, row)}
-                />
-              )}
-              <Text color={row.status === 'done' && row.isSeen ? 'inactive' : LOOK[row.status].color}>
-                {LOOK[row.status].word}
-                {row.status === 'done' && row.isSeen ? ', seen' : ''} · {age(now - row.since)}
-              </Text>
-              {row.status === 'done' && !row.isSeen && !row.isSelf && (
-                <Button key={`seen-${row.id}`} label="Seen" onPress={() => markSeen($, [row.id])} />
-              )}
-            </Box>
-            {row.topic !== '' && <Text dimColor>{row.topic}</Text>}
-            {row.detail !== '' && <Text dimColor>{row.detail}</Text>}
-          </Box>
-        ))}
-        <Text dimColor>Click a name to open that session. Name one with /board-label in it.</Text>
       </Box>
     )
   })

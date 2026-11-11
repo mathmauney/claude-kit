@@ -1,22 +1,16 @@
-/** What a session is doing, as the board shows it. */
-export type Status =
-  | 'working'
-  | 'approval'
-  | 'question'
-  | 'done'
-  | 'idle'
-  | 'ended'
+/** What a session is doing, as other sessions see it. */
+export type Status = 'working' | 'approval' | 'question' | 'idle' | 'ended'
 
 /** One session's file in the shared board folder. */
 export type Entry = {
   id: string
+  /** The session's name in the desktop app's sidebar, else its folder's name. */
   label: string
-  topic: string
   cwd: string
   /** The desktop app's id for the session (local_…), when the app runs it. */
   hostId?: string
   status: Status
-  /** A short line: the tool awaiting approval, or the start of the answer. */
+  /** A short line: the tool awaiting approval, or what the question is. */
   detail: string
   /** When the status last changed, epoch ms. */
   since: number
@@ -24,8 +18,8 @@ export type Entry = {
   heartbeat: number
 }
 
-/** A row the board draws. */
-export type BoardRow = Entry & { isSelf: boolean; isSeen: boolean }
+/** A row the band draws. */
+export type BoardRow = Entry & { isSelf: boolean }
 
 declare module 'claude-code' {
   interface PluginState {
