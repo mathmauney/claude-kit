@@ -1,5 +1,7 @@
 """The local-helper tools. Each returns text for Claude and never raises."""
+import glob as globmod
 import os
+import re
 from dataclasses import dataclass, field
 from typing import Callable
 
@@ -205,3 +207,82 @@ def summarize_file(ctx, path, focus=None, model=None, max_words=250):
         return result, len(text)
 
     return _guard(ctx, rec, stats, READ_HINT, work)
+
+
+CITE = re.compile(r"(?P<path>[\w./\\-]+):L(?P<s>\d+)(?:[–-](?P<e>\d+))?")
+
+
+def check_citations(answer, sources):
+    """Drop citations that point outside the text the model was given."""
+    extents = {src.label: len(src.lines) for src in sources}
+    dropped = 0
+
+    def fix(m):
+        nonlocal dropped
+        path = m.group("path").replace("\\", "/")
+        s = int(m.group("s"))
+        e = int(m.group("e") or s)
+        for label, n in extents.items():
+            if (label == path or label.endswith("/" + path)) and 1 <= s <= e <= n:
+                return m.group(0)
+        dropped += 1
+        return "[citation removed]"
+
+    return CITE.sub(fix, answer), dropped
+
+
+def ask_files(ctx, question, paths=None, glob=None, text=None, model=None, max_words=300):
+    stats = Stats(config.resolve_model(ctx.cfg, model))
+    rec = {"kind": "tool", "tool": "ask_files"}
+
+    def work():
+        if len([x for x in (paths, glob, text) if x]) != 1:
+            raise Refusal("pass exactly one of paths, glob or text")
+        skipped = []
+        if text:
+            sources = [Source("text", outline.split_lines(text))]
+        else:
+            if glob:
+                files = sorted(p for p in set(globmod.glob(glob, recursive=True)) if os.path.isfile(p))
+            else:
+                files = list(paths)
+            if not files:
+                raise Refusal("no files matched")
+            cap = ctx.cfg["glob_max_files"]
+            if len(files) > cap:
+                raise Refusal(f"{len(files)} files matched (cap {cap}); narrow the selection")
+            total = sum(os.path.getsize(p) for p in files if os.path.isfile(p))
+            if total > ctx.cfg["glob_max_bytes"]:
+                raise Refusal(f"{total:,} bytes selected (cap {ctx.cfg['glob_max_bytes']:,}); narrow the selection")
+            sources = []
+            for p in files:
+                try:
+                    sources.append(file_source(p, read_text(p, ctx.cfg)))
+                except Refusal as e:
+                    skipped.append(str(e))
+            if not sources:
+                raise Refusal("nothing readable: " + "; ".join(skipped))
+        rec["files"] = len(sources)
+        answer, gaps = run_question(ctx, stats, question, sources, max_words)
+        answer, dropped = check_citations(answer, sources)
+        if dropped:
+            stats.warnings.append(f"removed {dropped} citation(s) that pointed outside the given text")
+        notes = "\n".join(f"skipped: {s}" for s in skipped)
+        result = _compose(answer, stats, gaps, notes)
+        return result, sum(len(line) + 1 for src in sources for line in src.lines)
+
+    return _guard(ctx, rec, stats, "Read the files with offset/limit instead.", work)
+
+
+def ask_local(ctx, prompt, context=None, model=None, max_words=300):
+    stats = Stats(config.resolve_model(ctx.cfg, model))
+    rec = {"kind": "tool", "tool": "ask_local"}
+
+    def work():
+        full = (f"{context}\n\n" if context else "") + f"{prompt}\n\nAnswer in at most {max_words} words."
+        if chunking.est_tokens(len(full) + len(GENERAL)) > chunking.budget(ctx.cfg["num_ctx"]):
+            raise Refusal("prompt and context are too large for one local call; use ask_files for long text")
+        answer = _call(ctx, stats, full, strict=False, system=GENERAL)
+        return _compose(answer, stats, []), len(context or "")
+
+    return _guard(ctx, rec, stats, "Handle this step yourself.", work)
