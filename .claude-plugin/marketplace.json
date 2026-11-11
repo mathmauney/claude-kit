@@ -6,6 +6,11 @@
       "name": "attention-board",
       "source": "./plugins/attention-board",
       "description": "Shows which of your open Claude Code sessions are waiting on you"
+    },
+    {
+      "name": "usage-guard",
+      "source": "./plugins/usage-guard",
+      "description": "Paces sessions against the plan's usage limits: wraps up or stops before a window runs out, based on projected usage at reset"
     }
   ]
 }

@@ -5,6 +5,7 @@ My own Claude Code mods and skills, kept in one private repository so every comp
 | Plugin | What it does |
 | --- | --- |
 | `attention-board` | A band above the prompt listing the other sessions waiting on your input (a permission to grant, a question, a plan to approve), by their sidebar names. Click a name to open that session. |
+| `usage-guard` | Paces desktop-app sessions against the plan's limits. Each window's usage is projected to its reset: a session keeps going if usage stays under 100%, wraps up its step and asks if it won't (only once a window is 80% used), and stops at 99%. It always asks before spending extra-usage credits. Tests: `python -m unittest discover -s plugins/usage-guard/tests`. |
 
 ## Install on a computer
 

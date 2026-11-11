@@ -1,0 +1,5 @@
+{
+  "name": "usage-guard",
+  "version": "0.1.0",
+  "description": "Paces sessions against the plan's usage limits: wraps up or stops before a window runs out, based on projected usage at reset"
+}
