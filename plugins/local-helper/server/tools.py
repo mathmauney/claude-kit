@@ -300,18 +300,30 @@ def _strip_fence(text):
     return m.group(1) if m else text
 
 
-def _atomic_write(path, content):
+def _publish(path, content):
+    """Write content to the first free candidate (path, path.draft, path.draft.1, ...) and return its name.
+    Never replaces an existing file: os.link fails if the candidate exists."""
     folder = os.path.dirname(os.path.abspath(path))
     os.makedirs(folder, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=folder, prefix=".local-helper-", suffix=".tmp")
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
             f.write(content)
-        os.replace(tmp, path)
-    except BaseException:
+        candidates = [path, path + ".draft"] + [f"{path}.draft.{i}" for i in range(1, 100)]
+        for candidate in candidates:
+            try:
+                os.link(tmp, candidate)
+                return candidate
+            except FileExistsError:
+                continue
+            except OSError:  # hard links unsupported here: fall back to a check-then-rename
+                if not os.path.exists(candidate):
+                    os.replace(tmp, candidate)
+                    return candidate
+        raise Refusal("too many drafts")
+    finally:
         if os.path.exists(tmp):
             os.remove(tmp)
-        raise
 
 
 def write_file_draft(ctx, path, instructions, context_paths=None, model=None):
@@ -334,8 +346,7 @@ def write_file_draft(ctx, path, instructions, context_paths=None, model=None):
             raise ollama.LocalModelError("the local model returned an empty file")
         if not content.endswith("\n"):
             content += "\n"
-        target = path + ".draft" if os.path.exists(path) else path
-        _atomic_write(target, content)
+        target = _publish(path, content)
         try:
             description = _call(ctx, stats, f"{content}\n\n{DESCRIBE}", strict=False, system=GENERAL)
         except ollama.LocalModelError:

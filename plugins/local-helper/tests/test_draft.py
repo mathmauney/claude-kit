@@ -1,10 +1,24 @@
 import os
 
 import tools
-from fakes import make
+from fakes import FakeChat, make
 
 FENCE = "`" * 3
 CODE = "def test_x():\n    assert True\n"
+
+
+class _RacingChat(FakeChat):
+    """Creates the target file during the first model call, as a concurrent writer would."""
+
+    def __init__(self, target, **kw):
+        super().__init__(**kw)
+        self.target = target
+
+    def __call__(self, model, system, prompt, num_ctx):
+        if not self.calls:
+            with open(self.target, "w", encoding="utf-8") as f:
+                f.write("raced\n")
+        return super().__call__(model, system, prompt, num_ctx)
 
 
 def test_writes_new_file_without_returning_code(tmp_path):
@@ -31,6 +45,31 @@ def test_existing_file_gets_a_draft(tmp_path):
     assert target.read_text() == "original\n"
     assert (tmp_path / "keep.py.draft").read_text() == CODE
     assert "already exists, so it was left untouched" in out
+
+
+def test_existing_draft_is_not_overwritten(tmp_path):
+    target = tmp_path / "keep.py"
+    target.write_text("original\n")
+    draft = tmp_path / "keep.py.draft"
+    draft.write_text("edited draft\n")
+    ctx, _, _ = make(replies=[CODE, "desc"])
+    out = tools.write_file_draft(ctx, str(target), "rewrite")
+    assert target.read_text() == "original\n"
+    assert draft.read_text() == "edited draft\n"
+    assert (tmp_path / "keep.py.draft.1").read_text() == CODE
+    assert "keep.py.draft.1" in out
+    assert "already exists, so it was left untouched" in out
+    assert not [n for n in os.listdir(tmp_path) if n.startswith(".local-helper-")]
+
+
+def test_file_created_during_generation_is_preserved(tmp_path):
+    target = tmp_path / "n.py"
+    ctx, _, _ = make()
+    ctx.chat = _RacingChat(str(target), replies=[CODE, "desc"])
+    tools.write_file_draft(ctx, str(target), "x")
+    assert target.read_text() == "raced\n"
+    assert (tmp_path / "n.py.draft").read_text() == CODE
+    assert not [n for n in os.listdir(tmp_path) if n.startswith(".local-helper-")]
 
 
 def test_context_files_go_into_the_prompt(tmp_path):
