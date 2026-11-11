@@ -1,0 +1,207 @@
+"""The local-helper tools. Each returns text for Claude and never raises."""
+import os
+from dataclasses import dataclass, field
+from typing import Callable
+
+import chunking
+import config
+import log as usage_log
+import ollama
+import outline
+
+SYSTEM = ("You help a coding agent by reading files it has not opened. Be concrete: name the functions, "
+          "classes, settings and errors involved. When you refer to the text, cite it as path:Lstart–end "
+          "using the line numbers shown. Never invent content that is not in the text.")
+GENERAL = "You are a concise, careful assistant helping a coding agent."
+READ_HINT = "Read the file with offset/limit instead."
+
+
+class Refusal(Exception):
+    """A request the tool declines before any model call."""
+
+
+class _Overflow(Exception):
+    """Ollama reported a prompt close to num_ctx, so input was probably cut off."""
+
+
+@dataclass
+class Ctx:
+    cfg: dict
+    chat: Callable  # chat(model, system, prompt, num_ctx) -> ollama.Reply
+    log: Callable   # log(record: dict) -> None
+
+
+def make_ctx(cfg):
+    def chat(model, system, prompt, num_ctx):
+        return ollama.chat(model, system, prompt, num_ctx=num_ctx,
+                           timeout=cfg["timeout_s"], url=cfg["ollama_url"])
+    return Ctx(cfg=cfg, chat=chat, log=usage_log.append)
+
+
+@dataclass
+class Stats:
+    model: str
+    local_in: int = 0
+    local_out: int = 0
+    calls: int = 0
+    secs: float = 0.0
+    warnings: list = field(default_factory=list)
+
+    def add(self, reply):
+        self.local_in += reply.prompt_tokens
+        self.local_out += reply.output_tokens
+        self.calls += 1
+        self.secs += reply.secs
+
+    def footer(self):
+        return f"[local {self.model} · {self.local_in:,} tok in → {self.local_out:,} out · {self.secs:.1f}s]"
+
+
+@dataclass
+class Source:
+    label: str
+    lines: list
+    boundaries: frozenset = frozenset()
+
+
+def display(path):
+    """Path as shown to Claude: relative to the working directory when inside it, forward slashes."""
+    absolute = os.path.abspath(path)
+    try:
+        rel = os.path.relpath(absolute)
+        shown = absolute if rel.startswith("..") else rel
+    except ValueError:  # different drive on Windows
+        shown = absolute
+    return shown.replace("\\", "/")
+
+
+def read_text(path, cfg):
+    if config.is_secret(path, cfg):
+        raise Refusal(f"{display(path)} matches a secret pattern; it is never sent to the local model")
+    if not os.path.isfile(path):
+        raise Refusal(f"no such file: {path}")
+    with open(path, "rb") as f:
+        data = f.read()
+    if b"\0" in data[:8192]:
+        raise Refusal(f"{display(path)} looks binary")
+    return data.decode("utf-8", errors="replace")
+
+
+def file_source(path, text):
+    anchors = outline.outline(text, path)
+    return Source(display(path), outline.split_lines(text), frozenset(outline.top_level_starts(anchors)))
+
+
+def _call(ctx, stats, prompt, strict, system=SYSTEM):
+    num_ctx = ctx.cfg["num_ctx"]
+    reply = ctx.chat(stats.model, system, prompt, num_ctx)
+    stats.add(reply)
+    if reply.prompt_tokens >= 0.95 * num_ctx:
+        if strict:
+            raise _Overflow()
+        stats.warnings.append("the local model may have cut off part of the input")
+    return reply.text
+
+
+def _packs(sources, budget):
+    """Greedily pack chunks from all sources into model calls of at most `budget` tokens."""
+    max_chars = int(budget * chunking.CHARS_PER_TOKEN)
+    packs, cur, size = [], [], 0
+    for src in sources:
+        for ch in chunking.chunk_lines(src.lines, budget, src.boundaries):
+            block = f"=== {src.label} L{ch.start}–{ch.end} ===\n{ch.numbered()}"
+            if cur and size + len(block) > max_chars:
+                packs.append(cur)
+                cur, size = [], 0
+            cur.append((src.label, ch.start, ch.end, block))
+            size += len(block)
+    if cur:
+        packs.append(cur)
+    return packs
+
+
+def _run(ctx, stats, question, sources, max_words, budget, strict):
+    packs = _packs(sources, budget)
+
+    def body(pack):
+        return "\n\n".join(item[3] for item in pack)
+
+    if len(packs) == 1:
+        prompt = f"{body(packs[0])}\n\nQuestion: {question}\nAnswer in at most {max_words} words."
+        return _call(ctx, stats, prompt, strict), []
+    partials, gaps = [], []
+    for pack in packs:
+        span = ", ".join(f"{label} L{s}–{e}" for label, s, e, _ in pack)
+        prompt = (f"{body(pack)}\n\nThis is one part of a larger input ({span}). Question: {question}\n"
+                  "List what this part contributes to the answer, citing path:Lstart–end. "
+                  "Say 'nothing relevant' if nothing applies. At most 150 words.")
+        try:
+            partials.append(f"--- {span} ---\n{_call(ctx, stats, prompt, strict)}")
+        except ollama.LocalModelError:
+            gaps.append(span)
+    if not partials:
+        raise ollama.LocalModelError("every chunk failed")
+    prompt = ("Notes from consecutive parts of the input:\n\n" + "\n\n".join(partials)
+              + f"\n\nQuestion: {question}\nCombine the notes into one answer of at most {max_words} words. "
+              "Keep the path:Lstart–end citations.")
+    return _call(ctx, stats, prompt, strict), gaps
+
+
+def run_question(ctx, stats, question, sources, max_words):
+    """Answer `question` over `sources`. Retries once with half-size chunks if the input was cut off."""
+    budget = chunking.budget(ctx.cfg["num_ctx"])
+    try:
+        return _run(ctx, stats, question, sources, max_words, budget, strict=True)
+    except _Overflow:
+        stats.warnings.append("input was too large for one call; retried with smaller chunks")
+        return _run(ctx, stats, question, sources, max_words, budget // 2, strict=False)
+
+
+def _compose(answer, stats, gaps, *tail):
+    warn = [f"⚠ {w}" for w in stats.warnings]
+    warn += [f"⚠ not summarized (local model failed): {g}" for g in gaps]
+    blocks = [answer, "\n".join(warn), *tail, stats.footer()]
+    return "\n\n".join(b for b in blocks if b)
+
+
+def _guard(ctx, rec, stats, hint, work):
+    """Run work() -> (result, input_chars); turn refusals and model errors into text; log the call."""
+    try:
+        result, input_chars = work()
+        ok = True
+    except Refusal as e:
+        rec["error"] = "refused"
+        result, input_chars, ok = f"local-helper refused: {e}", 0, False
+    except ollama.LocalModelError as e:
+        rec["error"] = str(e)
+        result, input_chars, ok = f"local model unavailable ({e}). {hint}", 0, False
+    except OSError as e:
+        rec["error"] = str(e)
+        result, input_chars, ok = f"local-helper could not finish: {e}. {hint}", 0, False
+    rec.update(model=stats.model, local_in=stats.local_in, local_out=stats.local_out, chunks=stats.calls,
+               secs=round(stats.secs, 1), ok=ok,
+               est_claude_tokens_avoided=max(0, chunking.est_tokens(input_chars)
+                                             - chunking.est_tokens(len(result))))
+    ctx.log(rec)
+    return result
+
+
+def summarize_file(ctx, path, focus=None, model=None, max_words=250):
+    stats = Stats(config.resolve_model(ctx.cfg, model))
+    rec = {"kind": "tool", "tool": "summarize_file", "path": config.norm_path(path)}
+
+    def work():
+        text = read_text(path, ctx.cfg)
+        src = file_source(path, text)
+        rec["lines"] = len(src.lines)
+        if not src.lines:
+            return f"{src.label} is empty.", 0
+        question = focus or "Summarize this file: its purpose, its main parts, and anything surprising."
+        answer, gaps = run_question(ctx, stats, question, [src], max_words)
+        table = outline.format_table(outline.outline(text, path), focus)
+        result = _compose(answer, stats, gaps,
+                          f"Anchors ({src.label}, {len(src.lines)} lines):\n{table}",
+                          "Read with offset/limit before editing.")
+        return result, len(text)
+
+    return _guard(ctx, rec, stats, READ_HINT, work)
