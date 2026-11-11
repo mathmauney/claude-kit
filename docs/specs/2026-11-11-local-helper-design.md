@@ -55,7 +55,7 @@ POSTs to `/api/chat` with `stream: false` and `options.num_ctx`. It uses `httpx`
 
 ### chunking.py
 
-The input budget per chunk is `0.7 × num_ctx` tokens, with tokens estimated as `chars / 3.5`. It cuts at the last top-level definition boundary or blank line before the budget, and falls back to a hard line cut. Each chunk carries `(start_line, end_line)` and is shown to the model with line-number prefixes. One chunk means one call. Several chunks are map-reduced: one call per chunk produces a partial summary carrying its range, then one combine call produces the answer.
+The input budget per chunk is `0.7 × num_ctx` tokens, with tokens estimated as `chars / 3.5`. It cuts at the last top-level definition boundary in the back half of the chunk, else the last blank line there, else a hard line cut. Searching only the back half keeps every chunk at least about half the budget. Each chunk carries `(start_line, end_line)` and is shown to the model with line-number prefixes. One chunk means one call. Several chunks are map-reduced: one call per chunk produces a partial summary carrying its range, then one combine call produces the answer.
 
 ### outline.py
 

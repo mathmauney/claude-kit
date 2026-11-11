@@ -49,6 +49,16 @@ def test_prefers_boundary_over_blank_line():
     assert chunking.chunk_lines(lines, budget_tokens=500, boundaries={70})[0].end == 69
 
 
+def test_boundary_in_front_half_is_ignored():
+    assert chunking.chunk_lines(lines_of(100), budget_tokens=500, boundaries={20})[0].end == 97
+
+
+def test_boundary_beats_later_blank_line():
+    lines = lines_of(100)
+    lines[89] = ""  # line 90 is blank
+    assert chunking.chunk_lines(lines, budget_tokens=500, boundaries={55})[0].end == 54
+
+
 def test_overlong_line_is_clipped():
     chunks = chunking.chunk_lines(["x" * 10000], budget_tokens=100)
     assert len(chunks) == 1

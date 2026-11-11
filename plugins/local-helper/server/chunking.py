@@ -36,7 +36,12 @@ def _clip(line, max_chars):
 
 
 def _cut(start, i, lines, boundaries):
-    """Pick where the next chunk starts, given that line i no longer fits in the chunk starting at `start`."""
+    """Pick where the next chunk starts, given that line i no longer fits in the chunk starting at `start`.
+
+    Only cut points in the back half of the span (from `floor` to `i`) are considered, so every chunk
+    is at least about half the budget. A top-level definition boundary anywhere in that half beats a
+    blank line. With neither, the cut is a hard cut at line `i`.
+    """
     floor = start + max(1, (i - start) // 2)
     for c in range(i, floor - 1, -1):
         if c in boundaries:
