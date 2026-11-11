@@ -1,0 +1,11 @@
+{
+  "name": "claude-kit",
+  "owner": { "name": "mathmauney" },
+  "plugins": [
+    {
+      "name": "attention-board",
+      "source": "./plugins/attention-board",
+      "description": "Shows which of your open Claude Code sessions are waiting on you"
+    }
+  ]
+}

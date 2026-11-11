@@ -1,0 +1,6 @@
+{
+  "name": "attention-board",
+  "version": "0.1.0",
+  "description": "Shows which of your open Claude Code sessions are waiting on you",
+  "types": "./types/index.d.ts"
+}

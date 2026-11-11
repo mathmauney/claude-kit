@@ -1,0 +1,51 @@
+# claude-kit
+
+My own Claude Code mods and skills, kept in one private repository so every computer and account I use can install them. The repository is a plugin marketplace: each folder under `plugins/` is one plugin, listed in `.claude-plugin/marketplace.json`.
+
+| Plugin | What it does |
+| --- | --- |
+| `attention-board` | A band above the prompt listing the other sessions that need you (approval, a question, finished), and a `/board` pane of every session. Click a session's name to open it. `/board-label <name>` names a session. |
+
+## Install on a computer
+
+This repository is private, so the computer needs a git credential for github.com first: an SSH key on the GitHub account, or `gh auth login` then `gh auth setup-git`. Installing never prompts for one.
+
+At the prompt of a terminal session:
+
+```
+/plugin install attention-board --marketplace mathmauney/claude-kit
+```
+
+From a shell:
+
+```
+claude plugin install attention-board --marketplace mathmauney/claude-kit
+```
+
+Answer `y` to add the marketplace, then pick the user scope. A plugin installed at the user scope loads in every session started after it, the desktop app's Code tab included.
+
+In the desktop app, where `/plugin` does not run: click + next to the prompt box, then Plugins, Add marketplace with `mathmauney/claude-kit`, then Add plugin.
+
+To pick up new commits later: `claude plugin marketplace update claude-kit`, then `claude plugin update attention-board@claude-kit`.
+
+## Working on a plugin here
+
+On the computer that holds this working copy, add the folder itself as the marketplace, so sessions read the plugins straight from it:
+
+```
+claude plugin marketplace add C:\Users\Alex\claude-kit
+claude plugin install attention-board@claude-kit
+```
+
+After editing a plugin, run `/reload-plugins` in a session to load the change. Check a plugin before committing:
+
+```
+claude plugin validate plugins/<plugin>
+claude plugin test plugins/<plugin>
+```
+
+## Adding a plugin
+
+1. Put it in `plugins/<name>/`, with `.claude-plugin/plugin.json` naming it `<name>`.
+2. Add an entry to `.claude-plugin/marketplace.json`: `{ "name": "<name>", "source": "./plugins/<name>" }`.
+3. A skill goes in a plugin as `plugins/<name>/skills/<skill>/SKILL.md`.
