@@ -106,9 +106,37 @@ def test_hook_runs_as_a_script(tmp_path):
     try:
         env = dict(os.environ, **env_for(tmp_path),
                    LOCAL_HELPER_OLLAMA_URL="http://127.0.0.1:%d" % srv.server_port, NO_PROXY="127.0.0.1")
+        env.pop("LOCAL_HELPER_GATE", None)
         r = subprocess.run([sys.executable, SCRIPT], input=json.dumps({"tool_input": {"file_path": big(tmp_path)}}),
                            capture_output=True, text=True, env=env, timeout=30)
     finally:
         srv.shutdown()
     assert r.returncode == 0
     assert json.loads(r.stdout)["hookSpecificOutput"]["permissionDecision"] == "deny"
+
+
+def test_hook_decodes_non_ascii_path_as_utf8(tmp_path):
+    class Tags(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b"{}")
+
+        def log_message(self, *args):
+            pass
+
+    path = big(tmp_path, name="big_é.py")
+    srv = HTTPServer(("127.0.0.1", 0), Tags)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        env = dict(os.environ, **env_for(tmp_path),
+                   LOCAL_HELPER_OLLAMA_URL="http://127.0.0.1:%d" % srv.server_port, NO_PROXY="127.0.0.1")
+        env.pop("LOCAL_HELPER_GATE", None)
+        payload = json.dumps({"tool_input": {"file_path": path}}).encode("utf-8")
+        r = subprocess.run([sys.executable, SCRIPT], input=payload, capture_output=True, timeout=30)
+    finally:
+        srv.shutdown()
+    assert r.returncode == 0
+    hso = json.loads(r.stdout.decode("utf-8"))["hookSpecificOutput"]
+    assert hso["permissionDecision"] == "deny"
+    assert hso["permissionDecisionReason"].startswith("big_é.py has 400 lines.")

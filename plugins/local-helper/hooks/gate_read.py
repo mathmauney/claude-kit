@@ -63,11 +63,15 @@ def decide(tool_input, cfg, env, up=None):
 
 
 def main(stdin=None, stdout=None, env=None):
-    stdin = stdin or sys.stdin
     stdout = stdout or sys.stdout
     env = os.environ if env is None else env
     try:
-        data = json.load(stdin)
+        if stdin is None:
+            # Real hook run: decode as UTF-8 ourselves. sys.stdin uses the locale code page
+            # (cp1252 on Windows), which mangles non-ASCII paths such as "José".
+            data = json.loads(sys.stdin.buffer.read().decode("utf-8"))
+        else:
+            data = json.load(stdin)
         tool_input = data.get("tool_input") or {}
         path = tool_input.get("file_path") or ""
         decision, reason, lines = decide(tool_input, config.load(env), env)
