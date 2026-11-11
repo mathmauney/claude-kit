@@ -46,6 +46,7 @@ Requires `uv` on PATH and Ollama at `http://localhost:11434`. A marketplace entr
 | `timeout_s` (per model call) | 120 |
 | `gate_min_lines` | 350 |
 | `glob_max_files` / `glob_max_bytes` | 50 / 2 MB |
+| `file_max_bytes` (`summarize_file` refuses larger files) | 2 MB |
 | `secret_globs` | `*.env`, `.env*`, `*.key`, `*.pem`, `id_*`, `*secret*` |
 | `ollama_url` | `http://localhost:11434` |
 

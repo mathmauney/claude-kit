@@ -85,9 +85,11 @@ def read_text(path, cfg):
         raise Refusal(f"no such file: {path}")
     with open(path, "rb") as f:
         data = f.read()
+    if data.startswith((b"\xff\xfe", b"\xfe\xff")):
+        return data.decode("utf-16", errors="replace")
     if b"\0" in data[:8192]:
         raise Refusal(f"{display(path)} looks binary")
-    return data.decode("utf-8", errors="replace")
+    return data.decode("utf-8-sig", errors="replace")
 
 
 def file_source(path, text):
@@ -147,7 +149,8 @@ def _run(ctx, stats, question, sources, max_words, budget, strict):
     prompt = ("Notes from consecutive parts of the input:\n\n" + "\n\n".join(partials)
               + f"\n\nQuestion: {question}\nCombine the notes into one answer of at most {max_words} words. "
               "Keep the path:Lstart–end citations.")
-    return _call(ctx, stats, prompt, strict), gaps
+    # Non-strict: an overflow here only warns, so it cannot re-run the whole map phase.
+    return _call(ctx, stats, prompt, strict=False), gaps
 
 
 def run_question(ctx, stats, question, sources, max_words):
@@ -194,6 +197,10 @@ def summarize_file(ctx, path, focus=None, model=None, max_words=250):
     rec = {"kind": "tool", "tool": "summarize_file", "path": config.norm_path(path)}
 
     def work():
+        cap = ctx.cfg["file_max_bytes"]
+        if os.path.isfile(path) and not config.is_secret(path, ctx.cfg) and os.path.getsize(path) > cap:
+            raise Refusal(f"{display(path)} is {os.path.getsize(path)} bytes (cap {cap}); "
+                          "use ask_files on a smaller selection, grep, or Read with offset/limit")
         text = read_text(path, ctx.cfg)
         src = file_source(path, text)
         rec["lines"] = len(src.lines)
@@ -210,7 +217,7 @@ def summarize_file(ctx, path, focus=None, model=None, max_words=250):
     return _guard(ctx, rec, stats, READ_HINT, work)
 
 
-CITE = re.compile(r"(?P<path>[\w./\\-]+):L(?P<s>\d+)(?:[–-](?P<e>\d+))?")
+CITE = re.compile(r"(?P<path>(?:[A-Za-z]:)?[\w./\\-]+):L(?P<s>\d+)(?:[–-](?P<e>\d+))?")
 
 
 def check_citations(answer, sources):

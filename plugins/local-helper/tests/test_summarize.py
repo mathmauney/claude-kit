@@ -138,3 +138,45 @@ def test_form_feed_line_keeps_newline_numbering(tmp_path):
     prompt = chat.calls[0]["prompt"]
     assert "    3| \x0c" in prompt
     assert "    4| four" in prompt
+
+
+def test_over_cap_file_refused_before_reading(tmp_path):
+    f = tmp_path / "huge.py"
+    f.write_bytes(b"x = 1\n" * 100)
+    ctx, chat, logged = make({"file_max_bytes": 100})
+    out = tools.summarize_file(ctx, str(f))
+    assert out.startswith("local-helper refused: ")
+    assert "huge.py is 600 bytes (cap 100); use ask_files on a smaller selection, grep, or Read with offset/limit" in out
+    assert chat.calls == []
+    assert logged[-1]["ok"] is False
+
+
+def test_combine_overflow_warns_without_rerunning_map(tmp_path):
+    f = big_file(tmp_path)
+    probe, probe_chat, _ = make({"num_ctx": 2048})
+    tools.summarize_file(probe, str(f))
+    n = len(probe_chat.calls)
+    assert n > 2
+    ctx, chat, _ = make({"num_ctx": 2048}, prompt_tokens=[100] * (n - 1) + [2000])
+    out = tools.summarize_file(ctx, str(f))
+    assert len(chat.calls) == n
+    assert "⚠ the local model may have cut off part of the input" in out
+    assert "retried with smaller chunks" not in out
+
+
+def test_utf16_bom_file_is_summarized(tmp_path):
+    f = tmp_path / "ps.txt"
+    f.write_bytes("alpha\nbeta\n".encode("utf-16"))
+    ctx, chat, _ = make(replies=["ok"])
+    out = tools.summarize_file(ctx, str(f))
+    assert out.startswith("ok")
+    assert "    2| beta" in chat.calls[0]["prompt"]
+
+
+def test_utf8_bom_is_dropped_so_markdown_anchors_work(tmp_path):
+    f = tmp_path / "doc.md"
+    f.write_bytes("\ufeff# Title\n## Sub\n".encode("utf-8"))
+    ctx, _, _ = make()
+    out = tools.summarize_file(ctx, str(f))
+    assert "L1" in out and "Title" in out
+    assert tools.read_text(str(f), ctx.cfg).startswith("# Title")

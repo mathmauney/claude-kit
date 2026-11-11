@@ -14,6 +14,7 @@ DEFAULTS = {
     "gate_min_lines": 350,
     "glob_max_files": 50,
     "glob_max_bytes": 2 * 1024 * 1024,
+    "file_max_bytes": 2 * 1024 * 1024,
     "secret_globs": ["*.env", ".env*", "*.key", "*.pem", "id_*", "*secret*"],
     "ollama_url": "http://localhost:11434",
 }

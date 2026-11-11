@@ -92,3 +92,11 @@ def test_ask_local_refuses_oversized_input():
     out = tools.ask_local(ctx, "summarize", context="x" * 10000)
     assert out.startswith("local-helper refused: prompt and context are too large")
     assert chat.calls == []
+
+
+def test_check_citations_keeps_drive_letter_paths():
+    sources = [tools.Source("D:/elsewhere/x.py", ["x"] * 20)]
+    answer, dropped = tools.check_citations(
+        "see D:/elsewhere/x.py:L10–12 and D:/elsewhere/x.py:L30-31", sources)
+    assert answer == "see D:/elsewhere/x.py:L10–12 and [citation removed]"
+    assert dropped == 1

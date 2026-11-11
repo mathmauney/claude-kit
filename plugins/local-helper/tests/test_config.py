@@ -68,3 +68,7 @@ def test_norm_path_is_absolute_and_stable(tmp_path):
     import os
     assert os.path.isabs(config.norm_path("a.py"))
     assert config.norm_path(str(tmp_path / "x" / ".." / "a.py")) == config.norm_path(str(tmp_path / "a.py"))
+
+
+def test_file_max_bytes_default():
+    assert config.DEFAULTS["file_max_bytes"] == 2 * 1024 * 1024
