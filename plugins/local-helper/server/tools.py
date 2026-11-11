@@ -2,6 +2,7 @@
 import glob as globmod
 import os
 import re
+import tempfile
 from dataclasses import dataclass, field
 from typing import Callable
 
@@ -286,3 +287,67 @@ def ask_local(ctx, prompt, context=None, model=None, max_words=300):
         return _compose(answer, stats, []), len(context or "")
 
     return _guard(ctx, rec, stats, "Handle this step yourself.", work)
+
+
+DRAFT_SYSTEM = ("You write new source files for a coding agent. Output only the complete file contents: "
+                "no explanations, no markdown fences.")
+DESCRIBE = "Describe this file in at most 3 short lines: what it contains and anything a reviewer should check."
+_FENCED = re.compile(r"^`{3}[\w+-]*\n(.*?)\n?`{3}\s*$", re.S)
+
+
+def _strip_fence(text):
+    m = _FENCED.match(text.strip())
+    return m.group(1) if m else text
+
+
+def _atomic_write(path, content):
+    folder = os.path.dirname(os.path.abspath(path))
+    os.makedirs(folder, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=folder, prefix=".local-helper-", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
+            f.write(content)
+        os.replace(tmp, path)
+    except BaseException:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+        raise
+
+
+def write_file_draft(ctx, path, instructions, context_paths=None, model=None):
+    stats = Stats(config.resolve_model(ctx.cfg, model))
+    rec = {"kind": "tool", "tool": "write_file_draft", "path": config.norm_path(path)}
+
+    def work():
+        ctx_paths = list(context_paths or [])
+        if len(ctx_paths) > 5:
+            raise Refusal(f"{len(ctx_paths)} context files given (cap 5)")
+        if config.is_secret(path, ctx.cfg):
+            raise Refusal(f"{display(path)} matches a secret pattern")
+        blocks = [f"=== {display(p)} ===\n{read_text(p, ctx.cfg)}" for p in ctx_paths]
+        blocks.append(f"Write the new file {display(path)}.\nInstructions: {instructions}")
+        prompt = "\n\n".join(blocks)
+        if chunking.est_tokens(len(prompt) + len(DRAFT_SYSTEM)) > chunking.budget(ctx.cfg["num_ctx"]) // 2:
+            raise Refusal("context files are too large for one local call; pass fewer or smaller context_paths")
+        content = _strip_fence(_call(ctx, stats, prompt, strict=False, system=DRAFT_SYSTEM))
+        if not content.strip():
+            raise ollama.LocalModelError("the local model returned an empty file")
+        if not content.endswith("\n"):
+            content += "\n"
+        target = path + ".draft" if os.path.exists(path) else path
+        _atomic_write(target, content)
+        try:
+            description = _call(ctx, stats, f"{content}\n\n{DESCRIBE}", strict=False, system=GENERAL)
+        except ollama.LocalModelError:
+            description = "(no description: the local model failed on the second call)"
+        n = len(outline.split_lines(content))
+        rec["lines"] = n
+        head = f"Wrote {display(target)} ({n} lines)."
+        if target != path:
+            head += f" {display(path)} already exists, so it was left untouched; compare and rename the draft yourself."
+        table = outline.format_table(outline.outline(content, path))
+        result = _compose(head, stats, [], description, f"Outline:\n{table}",
+                          "Check it with a ranged Read or by running it before relying on it.")
+        return result, len(content)
+
+    return _guard(ctx, rec, stats, "Write the file yourself.", work)
