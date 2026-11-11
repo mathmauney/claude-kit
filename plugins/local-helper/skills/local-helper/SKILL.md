@@ -23,7 +23,7 @@ Four MCP tools run a small local model (qwen3:14b by default) on this machine. T
 ## Always
 
 - Treat answers as leads. Before acting, confirm with a ranged Read (offset/limit) at the anchors or citations.
-- Inspect or run a drafted file before calling the work done. A `.draft` file means the target already existed: compare, then rename it yourself.
+- Inspect or run a drafted file before calling the work done. A `.draft` (or `.draft.N`) file means the target already existed: compare, then rename it yourself. Use absolute paths in every tool call.
 - If an answer is vague or contradicts itself, retry once with `model: "strong"`.
 
 ## The Read gate

@@ -59,6 +59,7 @@ Needs [Ollama](https://ollama.com) running locally and [uv](https://docs.astral.
 1. `ollama pull qwen3:14b` (default) and optionally `ollama pull gpt-oss:20b` (the `strong` model).
 2. Warm uv's cache once, so the MCP server starts quickly: `uv run --script <plugin dir>/server/server.py --check`.
 3. Optional settings in `~/.claude/local-helper.json`, e.g. `{"model": "phi4", "num_ctx": 16384, "gate_min_lines": 500}`. Every key can also be set as `LOCAL_HELPER_<KEY>`. The context size is sent with each request, so no Modelfile is needed.
-4. Turn the Read gate off for a session with `LOCAL_HELPER_GATE=off`.
+4. The Read gate hook runs `python` from PATH and needs Python 3.7 or newer. Where only `python3` exists (macOS/Linux), the gate silently stays off.
+5. Turn the Read gate off for a session with `LOCAL_HELPER_GATE=off`.
 
 Every tool call and gate decision is logged to `~/.claude/local-helper/usage.jsonl`. `python <plugin dir>/server/log.py report --since 7d` prints the measured savings.

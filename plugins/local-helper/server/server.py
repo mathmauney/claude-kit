@@ -36,9 +36,10 @@ async def summarize_file(path: str, focus: str | None = None, model: str | None 
     """Summarize a large file with a local model without reading it into your context.
 
     Returns a summary (or an answer to `focus`), a table of line anchors taken from the file itself,
-    and a footer with the local cost. Use an absolute path. The local model is small: confirm
-    anything you will act on with a ranged Read (offset/limit) at the anchors.
-    model: "default", "strong", or an Ollama tag.
+    and a footer with the local cost. Use an absolute path: a relative path resolves against the
+    server's working directory, not the session's. The local model is small: confirm anything you
+    will act on with a ranged Read (offset/limit) at the anchors.
+    model: "default", "strong", or an Ollama tag. max_words caps the answer length.
     """
     return await _run(tools.summarize_file, path, focus, model, max_words)
 
@@ -50,7 +51,9 @@ async def ask_files(question: str, paths: list[str] | None = None, glob: str | N
 
     Pass exactly one of paths (absolute), glob (e.g. C:/repo/src/**/*.py; at most 50 files / 2 MB),
     or text. For long command output, redirect it to a file and pass that path. Answers cite
-    path:Lstart–end; verify with a ranged Read before acting.
+    path:Lstart–end; verify with a ranged Read before acting. Relative paths and globs resolve against
+    the server's working directory, not the session's, so use absolute paths.
+    model: "default", "strong", or an Ollama tag. max_words caps the answer length.
     """
     return await _run(tools.ask_files, question, paths, glob, text, model, max_words)
 
@@ -60,9 +63,12 @@ async def write_file_draft(path: str, instructions: str, context_paths: list[str
                            model: str | None = None) -> str:
     """Have a local model write a NEW file (tests, fixtures, stubs, boilerplate) straight to disk.
 
-    Writes `path` if it does not exist, otherwise `path`.draft; never edits existing files. Up to
-    5 context_paths are shown to the model. Returns the written path, line count, outline and a
-    short description, not the code: review it with a ranged Read or by running it.
+    Writes `path` if it does not exist, otherwise the first free `path`.draft, `path`.draft.1, ...;
+    never edits existing files. Use absolute paths (path and context_paths): relative paths resolve
+    against the server's working directory, not the session's. Up to 5 context_paths are shown to
+    the model. Returns the written path, line count, outline and a short description, not the code:
+    review it with a ranged Read or by running it.
+    model: "default", "strong", or an Ollama tag.
     """
     return await _run(tools.write_file_draft, path, instructions, context_paths, model)
 
@@ -70,7 +76,11 @@ async def write_file_draft(path: str, instructions: str, context_paths: list[str
 @mcp.tool()
 async def ask_local(prompt: str, context: str | None = None, model: str | None = None,
                     max_words: int = 300) -> str:
-    """One call to the local model for small jobs: naming ideas, regex drafts, classifying short text."""
+    """One call to the local model for small jobs: naming ideas, regex drafts, classifying short text.
+
+    The answer comes from a small model: check it before relying on it.
+    model: "default", "strong", or an Ollama tag. max_words caps the answer length.
+    """
     return await _run(tools.ask_local, prompt, context, model, max_words)
 
 
