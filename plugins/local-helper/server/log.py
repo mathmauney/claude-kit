@@ -5,6 +5,7 @@ Standard library only and Python 3.7 compatible: the Read gate hook imports it.
 import argparse
 import datetime as dt
 import json
+import math
 import os
 import re
 import sys
@@ -31,9 +32,10 @@ def append(record, path=None):
     rec.setdefault("ts", now_iso())
     try:
         os.makedirs(os.path.dirname(path), exist_ok=True)
+        line = json.dumps(rec, ensure_ascii=False, default=str) + "\n"
         with open(path, "a", encoding="utf-8") as f:
-            f.write(json.dumps(rec, ensure_ascii=False) + "\n")
-    except OSError:
+            f.write(line)
+    except (OSError, TypeError, ValueError):
         pass
 
 
@@ -73,8 +75,18 @@ def parse_since(text):
     return int(m.group(1)) * (3600 if m.group(2) == "h" else 86400)
 
 
+def _median(sorted_vals):
+    n = len(sorted_vals)
+    mid = n // 2
+    if n % 2:
+        return sorted_vals[mid]
+    return (sorted_vals[mid - 1] + sorted_vals[mid]) / 2.0
+
+
 def _pct(sorted_vals, q):
-    return sorted_vals[int(round(q * (len(sorted_vals) - 1)))]
+    """Nearest-rank percentile: the smallest value with at least q of the sample at or below it."""
+    rank = int(math.ceil(q * len(sorted_vals)))
+    return sorted_vals[max(rank - 1, 0)]
 
 
 def _follow_up(deny, records):
@@ -108,7 +120,7 @@ def report(records):
             name, s["calls"], s["avoided"], s["failed"]))
     secs = sorted(float(r["secs"]) for r in tools if r.get("ok", True) and r.get("secs") is not None)
     if secs:
-        lines.append("  latency: median {:.1f}s, p90 {:.1f}s".format(_pct(secs, 0.5), _pct(secs, 0.9)))
+        lines.append("  latency: median {:.1f}s, p90 {:.1f}s".format(_median(secs), _pct(secs, 0.9)))
     denies = [r for r in gates if r.get("decision") == "deny"]
     lines.append("Read gate")
     lines.append("  {} reads checked, {} denied ({:.0%})".format(

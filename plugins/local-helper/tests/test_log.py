@@ -32,6 +32,12 @@ def test_append_never_raises(tmp_path):
     log.append({"kind": "gate"}, str(blocker / "usage.jsonl"))
 
 
+def test_append_never_raises_on_bad_values(tmp_path):
+    p = tmp_path / "usage.jsonl"
+    log.append({"kind": "gate", "x": {1}}, str(p))
+    log.append({"kind": "gate", "p": "\udc80"}, str(p))
+
+
 def test_log_path_uses_home(tmp_path):
     assert log.log_path({"LOCAL_HELPER_HOME": str(tmp_path)}) == os.path.join(str(tmp_path), "usage.jsonl")
 
@@ -78,7 +84,7 @@ def test_report(tmp_path):
     out = log.report(log.read(str(p)))
     assert "summarize_file: 2 calls, ~10,000 Claude tokens avoided, 0 failed" in out
     assert "ask_local: 1 calls, ~0 Claude tokens avoided, 1 failed" in out
-    assert "latency: median 10.0s, p90 20.0s" in out
+    assert "latency: median 15.0s, p90 20.0s" in out
     assert "5 reads checked, 3 denied (60%)" in out
     assert "after a deny: 1 summarize_file, 1 ranged Read, 1 neither" in out
     assert "Total: ~10,000 Claude tokens avoided" in out
