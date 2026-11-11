@@ -6,6 +6,7 @@ My own Claude Code mods and skills, kept in one private repository so every comp
 | --- | --- |
 | `attention-board` | A band above the prompt listing the other sessions waiting on your input (a permission to grant, a question, a plan to approve), by their sidebar names. Click a name to open that session. |
 | `usage-guard` | Paces desktop-app sessions against the plan's limits. Each window's usage is projected to its reset: a session keeps going if usage stays under 100%, wraps up its step and asks if it won't (only once a window is 80% used), and stops at 99%. It always asks before spending extra-usage credits. Tests: `python -m unittest discover -s plugins/usage-guard/tests`. |
+| `local-helper` | Hands bulk reading to a local Ollama model. Four MCP tools (`summarize_file`, `ask_files`, `write_file_draft`, `ask_local`) return short answers with line anchors taken from the file, and a hook denies un-ranged Reads of files with 350+ lines while Ollama is up. Usage report: `python plugins/local-helper/server/log.py report --since 7d`. Tests: `uv run --python 3.12 --with pytest --with "httpx>=0.27,<1" --with "mcp>=1.2,<2" pytest plugins/local-helper -q`. |
 
 ## Install on a computer
 
@@ -50,3 +51,14 @@ claude plugin test plugins/<plugin>
 1. Put it in `plugins/<name>/`, with `.claude-plugin/plugin.json` naming it `<name>`.
 2. Add an entry to `.claude-plugin/marketplace.json`: `{ "name": "<name>", "source": "./plugins/<name>" }`.
 3. A skill goes in a plugin as `plugins/<name>/skills/<skill>/SKILL.md`.
+
+## local-helper setup
+
+Needs [Ollama](https://ollama.com) running locally and [uv](https://docs.astral.sh/uv/) on PATH.
+
+1. `ollama pull qwen3:14b` (default) and optionally `ollama pull gpt-oss:20b` (the `strong` model).
+2. Warm uv's cache once, so the MCP server starts quickly: `uv run --script <plugin dir>/server/server.py --check`.
+3. Optional settings in `~/.claude/local-helper.json`, e.g. `{"model": "phi4", "num_ctx": 16384, "gate_min_lines": 500}`. Every key can also be set as `LOCAL_HELPER_<KEY>`. The context size is sent with each request, so no Modelfile is needed.
+4. Turn the Read gate off for a session with `LOCAL_HELPER_GATE=off`.
+
+Every tool call and gate decision is logged to `~/.claude/local-helper/usage.jsonl`. `python <plugin dir>/server/log.py report --since 7d` prints the measured savings.

@@ -11,6 +11,11 @@
       "name": "usage-guard",
       "source": "./plugins/usage-guard",
       "description": "Paces sessions against the plan's usage limits: wraps up or stops before a window runs out, based on projected usage at reset"
+    },
+    {
+      "name": "local-helper",
+      "source": "./plugins/local-helper",
+      "description": "Hands bulk file reading, log triage and boilerplate writing to a local Ollama model, so large files stay out of Claude's context"
     }
   ]
 }
