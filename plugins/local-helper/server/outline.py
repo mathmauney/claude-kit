@@ -29,6 +29,7 @@ PATTERNS = {
     "java": [
         r"^(?P<indent>[ \t]*)" + _MOD + r"*(?P<kind>class|interface|enum|record|struct)[ \t]+(?P<name>\w+)",
         r"^(?P<indent>[ \t]*)" + _MOD + r"+(?:[\w<>\[\],.?]+[ \t]+)+(?P<name>\w+)[ \t]*\((?P<kind>)[^;]*$",
+        (r"^(?P<indent>[ \t]*)" + _MOD + r"+(?P<name>[A-Z]\w*)[ \t]*\([^;]*$", "constructor"),
     ],
     "go": [
         r"^(?P<indent>)(?P<kind>func)[ \t]+(?:\([^)]*\)[ \t]*)?(?P<name>\w+)",
@@ -49,7 +50,32 @@ EXT = {
     ".md": "md", ".markdown": "md",
 }
 
-_COMPILED = {lang: [re.compile(p) for p in pats] for lang, pats in PATTERNS.items()}
+def _compile(pat):
+    # A pattern is either a regex, or (regex, fixed kind) for kinds the regex cannot name itself.
+    if isinstance(pat, tuple):
+        return re.compile(pat[0]), pat[1]
+    return re.compile(pat), None
+
+
+_COMPILED = {lang: [_compile(p) for p in pats] for lang, pats in PATTERNS.items()}
+
+
+def split_lines(text):
+    """Split on "\\n" only, so line numbers match readers that count newlines."""
+    if not text:
+        return []
+    parts = text.split("\n")
+    if text.endswith("\n"):
+        parts.pop()
+    return [p[:-1] if p.endswith("\r") else p for p in parts]
+
+
+def _words(name):
+    """Lowercase words of an anchor name, split on non-alphanumerics and camelCase boundaries."""
+    out = []
+    for part in re.split(r"[^A-Za-z0-9]+", name):
+        out += [w.lower() for w in re.findall(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|[0-9]+", part)]
+    return out
 
 
 def windows(n):
@@ -57,7 +83,7 @@ def windows(n):
 
 
 def outline(text, path):
-    lines = text.splitlines()
+    lines = split_lines(text)
     n = len(lines)
     lang = EXT.get(os.path.splitext(path)[1].lower())
     found = []
@@ -69,12 +95,12 @@ def outline(text, path):
                 continue
             if in_fence:
                 continue
-            for rx in _COMPILED[lang]:
+            for rx, fixed in _COMPILED[lang]:
                 m = rx.match(line)
                 if m:
                     indent = m.group("indent")
                     depth = len(indent) if lang == "md" else len(indent.expandtabs(4))
-                    kind = "heading" if lang == "md" else (m.groupdict().get("kind") or "method")
+                    kind = "heading" if lang == "md" else (fixed or m.groupdict().get("kind") or "method")
                     found.append((i, depth, kind, m.group("name").strip()))
                     break
     if not found:
@@ -101,8 +127,9 @@ def top_level_starts(anchors):
 def format_table(anchors, focus=None, limit=40):
     chosen = list(anchors)
     if len(chosen) > limit:
-        words = [w for w in re.findall(r"[a-z0-9]+", (focus or "").lower()) if len(w) >= 3]
-        hits = [a for a in anchors if any(w in a.name.lower() for w in words)]
+        words = {w for w in re.findall(r"[a-z0-9]+", (focus or "").lower()) if len(w) >= 3}
+        hits = sorted((a for a in anchors if words.intersection(_words(a.name))),
+                      key=lambda a: a.end - a.start, reverse=True)
         hit_set = set(hits)
         rest = sorted((a for a in anchors if a not in hit_set), key=lambda a: a.end - a.start, reverse=True)
         chosen = sorted((hits + rest)[:limit], key=lambda a: a.start)

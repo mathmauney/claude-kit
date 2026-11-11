@@ -87,3 +87,37 @@ def test_format_table_trims_with_focus_first_in_file_order():
     assert lines[-1] == "(51 more anchors not shown)"
     starts = [int(r.split("–")[0][1:]) for r in lines[:-1]]
     assert starts == sorted(starts)
+
+
+def test_java_constructor_is_anchored():
+    src = ("public class App {\n"
+           "    public App(int x) {\n"
+           "        this.x = x;\n"
+           "    }\n"
+           "    public void run() {\n"
+           "    }\n"
+           "}\n")
+    assert rows(outline.outline(src, "App.java")) == [
+        (1, 7, "class", "App"), (2, 4, "constructor", "App"), (5, 7, "method", "run")]
+
+
+def test_focus_matches_whole_words_only():
+    anchors = [outline.Anchor(1, 1, "def", "other_method", 0)]
+    anchors.append(outline.Anchor(50, 52, "def", "loadConfig", 0))
+    anchors += [outline.Anchor(100 + i * 20, 109 + i * 20, "def", "fn%d" % i, 0) for i in range(60)]
+    table = outline.format_table(anchors, focus="the thread", limit=10)
+    assert "other_method" not in table
+    table = outline.format_table(anchors, focus="config", limit=10)
+    assert "L50–52  def loadConfig" in table.splitlines()
+
+
+def test_split_lines_uses_newlines_only():
+    assert outline.split_lines("") == []
+    assert outline.split_lines("a\n") == ["a"]
+    assert outline.split_lines("a\r\nb\r\n") == ["a", "b"]
+    assert outline.split_lines("a\x0cb\x1cc\x85d e") == ["a\x0cb\x1cc\x85d e"]
+
+
+def test_form_feed_does_not_shift_line_numbers():
+    src = "def a():\n    pass\n\x0c\ndef b():\n    pass\n"
+    assert rows(outline.outline(src, "m.py")) == [(1, 3, "def", "a"), (4, 5, "def", "b")]
