@@ -31,7 +31,7 @@ def chat(model, system, prompt, *, num_ctx, timeout, url, client=None):
         "messages": [{"role": "system", "content": system}, {"role": "user", "content": prompt}],
     }
     own = client is None
-    client = client or httpx.Client(timeout=timeout)
+    client = client or httpx.Client(timeout=timeout, trust_env=False)
     t0 = time.monotonic()
     try:
         resp = client.post(f"{url}/api/chat", json=body, timeout=timeout)

@@ -34,7 +34,8 @@ def count_lines(path):
 
 def ollama_up(url, timeout=0.3):
     try:
-        with urllib.request.urlopen(url + "/api/tags", timeout=timeout) as resp:
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        with opener.open(url + "/api/tags", timeout=timeout) as resp:
             return resp.status == 200
     except Exception:
         return False
@@ -52,6 +53,9 @@ def decide(tool_input, cfg, env, up=None):
         return "allow", "not_text", None
     if config.is_secret(path, cfg):
         return "allow", "secret", None
+    with open(path, "rb") as f:
+        if b"\0" in f.read(8192):
+            return "allow", "binary", None
     lines = count_lines(path)
     if lines < cfg["gate_min_lines"]:
         return "allow", "small", lines

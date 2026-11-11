@@ -105,7 +105,10 @@ def test_hook_runs_as_a_script(tmp_path):
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     try:
         env = dict(os.environ, **env_for(tmp_path),
-                   LOCAL_HELPER_OLLAMA_URL="http://127.0.0.1:%d" % srv.server_port, NO_PROXY="127.0.0.1")
+                   LOCAL_HELPER_OLLAMA_URL="http://127.0.0.1:%d" % srv.server_port,
+                   HTTP_PROXY="http://127.0.0.1:9", http_proxy="http://127.0.0.1:9")
+        env.pop("NO_PROXY", None)
+        env.pop("no_proxy", None)
         env.pop("LOCAL_HELPER_GATE", None)
         r = subprocess.run([sys.executable, SCRIPT], input=json.dumps({"tool_input": {"file_path": big(tmp_path)}}),
                            capture_output=True, text=True, env=env, timeout=30)
@@ -130,7 +133,10 @@ def test_hook_decodes_non_ascii_path_as_utf8(tmp_path):
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     try:
         env = dict(os.environ, **env_for(tmp_path),
-                   LOCAL_HELPER_OLLAMA_URL="http://127.0.0.1:%d" % srv.server_port, NO_PROXY="127.0.0.1")
+                   LOCAL_HELPER_OLLAMA_URL="http://127.0.0.1:%d" % srv.server_port,
+                   HTTP_PROXY="http://127.0.0.1:9", http_proxy="http://127.0.0.1:9")
+        env.pop("NO_PROXY", None)
+        env.pop("no_proxy", None)
         env.pop("LOCAL_HELPER_GATE", None)
         payload = json.dumps({"tool_input": {"file_path": path}}).encode("utf-8")
         r = subprocess.run([sys.executable, SCRIPT], input=payload, capture_output=True, timeout=30)
@@ -140,3 +146,9 @@ def test_hook_decodes_non_ascii_path_as_utf8(tmp_path):
     hso = json.loads(r.stdout.decode("utf-8"))["hookSpecificOutput"]
     assert hso["permissionDecision"] == "deny"
     assert hso["permissionDecisionReason"].startswith("big_é.py has 400 lines.")
+
+
+def test_binary_content_allowed(tmp_path):
+    p = tmp_path / "blob.dat"
+    p.write_bytes(b"abc\0def\n" * 500)
+    assert decide({"file_path": str(p)}) == ("allow", "binary", None)
