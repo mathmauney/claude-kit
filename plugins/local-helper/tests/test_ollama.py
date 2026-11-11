@@ -69,3 +69,23 @@ def test_timeout_raises():
 def test_bad_reply_raises():
     with pytest.raises(ollama.LocalModelError, match="unexpected reply"):
         call(lambda req: httpx.Response(200, content=b"nope"))
+
+
+def test_null_content_raises():
+    with pytest.raises(ollama.LocalModelError, match="unexpected reply"):
+        call(lambda req: httpx.Response(200, json={"message": {"content": None}}))
+
+
+def test_list_body_raises():
+    with pytest.raises(ollama.LocalModelError, match="unexpected reply"):
+        call(lambda req: httpx.Response(200, json=[1]))
+
+
+def test_non_numeric_token_count_raises():
+    with pytest.raises(ollama.LocalModelError, match="unexpected reply"):
+        call(lambda req: httpx.Response(200, json={"message": {"content": "ok"}, "prompt_eval_count": "x"}))
+
+
+def test_malformed_url_raises():
+    with pytest.raises(ollama.LocalModelError):
+        ollama.chat("qwen3:14b", "sys", "hi", num_ctx=4096, timeout=5, url="http://[::1:1", client=httpx.Client())

@@ -37,7 +37,7 @@ def chat(model, system, prompt, *, num_ctx, timeout, url, client=None):
         resp = client.post(f"{url}/api/chat", json=body, timeout=timeout)
     except httpx.TimeoutException as e:
         raise LocalModelError(f"timed out after {timeout}s") from e
-    except httpx.HTTPError as e:
+    except (httpx.HTTPError, httpx.InvalidURL) as e:
         raise LocalModelError(f"cannot reach Ollama at {url} ({e.__class__.__name__})") from e
     finally:
         if own:
@@ -47,12 +47,14 @@ def chat(model, system, prompt, *, num_ctx, timeout, url, client=None):
     try:
         data = resp.json()
         text = data["message"]["content"]
+        if not isinstance(text, str):
+            raise TypeError("content is not a string")
+        return Reply(
+            text=THINK.sub("", text).strip(),
+            model=model,
+            prompt_tokens=int(data.get("prompt_eval_count") or 0),
+            output_tokens=int(data.get("eval_count") or 0),
+            secs=round(time.monotonic() - t0, 2),
+        )
     except (ValueError, KeyError, TypeError) as e:
         raise LocalModelError("unexpected reply from Ollama") from e
-    return Reply(
-        text=THINK.sub("", text).strip(),
-        model=model,
-        prompt_tokens=int(data.get("prompt_eval_count") or 0),
-        output_tokens=int(data.get("eval_count") or 0),
-        secs=round(time.monotonic() - t0, 2),
-    )
