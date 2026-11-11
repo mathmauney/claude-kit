@@ -51,7 +51,7 @@ def read(path=None, since_s=None, now=None):
     now = time.time() if now is None else now
     out = []
     try:
-        f = open(path, encoding="utf-8")
+        f = open(path, encoding="utf-8", errors="replace")
     except OSError:
         return out
     with f:
@@ -91,7 +91,10 @@ def _pct(sorted_vals, q):
 
 def _follow_up(deny, records):
     for r in records:
-        gap = r["_t"] - deny["_t"]
+        start = r["_t"]
+        if r.get("kind") == "tool":
+            start -= float(r.get("secs") or 0)
+        gap = start - deny["_t"]
         if r is deny or gap < 0 or gap > FOLLOW_UP_S or r.get("path") != deny.get("path"):
             continue
         if r.get("kind") == "tool" and r.get("tool") == "summarize_file":

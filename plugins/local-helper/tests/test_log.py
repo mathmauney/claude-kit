@@ -94,3 +94,20 @@ def test_report_empty():
     out = log.report([])
     assert "none" in out
     assert "0 reads checked" in out
+
+
+def test_follow_up_counts_from_tool_start(tmp_path):
+    p = tmp_path / "u.jsonl"
+    write(p, [
+        {"ts": iso(0), "kind": "gate", "path": "a.py", "decision": "deny", "reason": "over_threshold"},
+        {"ts": iso(200), "kind": "tool", "tool": "summarize_file", "path": "a.py", "secs": 150.0, "ok": True},
+    ])
+    out = log.report(log.read(str(p)))
+    assert "after a deny: 1 summarize_file, 0 ranged Read, 0 neither" in out
+
+
+def test_read_survives_invalid_utf8(tmp_path):
+    p = tmp_path / "u.jsonl"
+    good = json.dumps({"ts": iso(-60), "kind": "tool"}).encode("utf-8")
+    p.write_bytes(b"\xff\xfe bad\n" + good + b"\n")
+    assert [r["kind"] for r in log.read(str(p))] == ["tool"]
