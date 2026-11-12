@@ -19,7 +19,7 @@ const HEARTBEAT_MS = 20_000
 const STALE_MS = 90_000
 // How often a session looks up its own sidebar name, to follow renames.
 const TITLE_MS = 15_000
-const BAR_CELLS = 8
+const BAR_CELLS = 10
 const MAX_SHOWN = 6
 
 // The desktop app opens a session from a link of this form.
@@ -50,10 +50,11 @@ const countDone = (steps: readonly Step[]) =>
 const isFinished = (steps: readonly Step[]) =>
   steps.length > 0 && countDone(steps) === steps.length
 
+// A row of same-size dots: the done ones in orange, the rest in the text color.
 const bar = (done: number, total: number) => {
   const filled = total === 0 ? 0 : Math.round((done / total) * BAR_CELLS)
 
-  return '█'.repeat(filled) + '░'.repeat(BAR_CELLS - filled)
+  return { done: '●'.repeat(filled), left: '●'.repeat(BAR_CELLS - filled) }
 }
 
 const isStatus = (value: unknown): value is StepStatus =>
@@ -386,12 +387,16 @@ export const register: Register = on => {
           const total = row.steps.length
           const name = row.isSelf ? `${row.label} (here)` : row.label
 
+          const line = bar(done, total)
+
           // One line each, bar first so the bars line up down the band.
           return (
             <Box flexDirection="row" gap={1}>
-              <Text>
-                {bar(done, total)} {`${done}/${total}`.padEnd(5)}
-              </Text>
+              <Box flexDirection="row">
+                <Text color="claude">{line.done}</Text>
+                <Text color="text">{line.left}</Text>
+              </Box>
+              <Text>{`${done}/${total}`.padEnd(5)}</Text>
               {row.isSelf || sessionLink(row.hostId) === undefined ? (
                 <Text dimColor={row.isSelf}>{name}</Text>
               ) : (

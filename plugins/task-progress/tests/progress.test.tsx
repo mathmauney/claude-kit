@@ -116,7 +116,7 @@ test('a 12-step plan that advances twice shows 2/12 for this session', async ($,
   for (const surface of ['terminal', 'desktop'] as const) {
     const ui = await $.ui.mount({ ...BAND, surface })
     expect((await ui.find({ type: 'Text', text: /here/ }))?.text).toBe('my-feature (here)')
-    expect((await ui.find({ type: 'Text', text: /2\/12/ }))?.text).toBe('█░░░░░░░ 2/12 ')
+    expect((await ui.find({ type: 'Text', text: /2\/12/ }))?.text).toBe('2/12 ')
     await ui.unmount()
   }
 })
@@ -177,7 +177,7 @@ test('other sessions show; stale, ended and finished ones drop off', async ($, o
   const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
   expect(await ui.find({ type: 'Button', key: 'go-a' })).toBeDefined()
   expect(await ui.find({ type: 'Button', key: 'go-b' })).toBeDefined()
-  expect((await ui.find({ type: 'Text', text: /3\/10/ }))?.text).toBe('██░░░░░░ 3/10 ')
+  expect((await ui.find({ type: 'Text', text: /3\/10/ }))?.text).toBe('3/10 ')
   expect(await ui.find({ type: 'Button', key: 'go-old' })).toBeUndefined()
   expect(await ui.find({ type: 'Button', key: 'go-done' })).toBeUndefined()
   expect(await ui.find({ type: 'Button', key: 'go-gone' })).toBeUndefined()
