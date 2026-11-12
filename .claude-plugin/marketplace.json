@@ -16,6 +16,11 @@
       "name": "local-helper",
       "source": "./plugins/local-helper",
       "description": "Hands bulk file reading, log triage and boilerplate writing to a local Ollama model, so large files stay out of Claude's context"
+    },
+    {
+      "name": "task-progress",
+      "source": "./plugins/task-progress",
+      "description": "A band above the prompt with a progress bar for each open session's task list"
     }
   ]
 }
