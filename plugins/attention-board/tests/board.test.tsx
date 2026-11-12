@@ -19,17 +19,27 @@ const BAND = {
   },
 } as const
 
-const BOARD = 'C:/Users/tester/.claude/attention-board/'
+const BOARD = 'Users/tester/.claude/attention-board/'
 const APP_DATA = 'C:\\Users\\tester\\AppData\\Roaming'
 const ACCOUNT = '11111111-2222-3333-4444-555555555555'
 const ORG = '66666666-7777-8888-9999-000000000000'
+
+// A path from the tester's home down, with forward slashes. Off Windows a
+// C:\ home is no absolute path, so the engine roots it in the plugin folder
+// before a hook sees it; comparing from Users/tester/ on works on both.
+const local = (path: string) => {
+  const forward = path.replace(/\\/g, '/')
+  const at = forward.indexOf('Users/tester/')
+
+  return at === -1 ? forward : forward.slice(at)
+}
 
 // The disk, held in memory: the shared board folder by file name, and any
 // other file (the desktop app's session records) by its full path.
 const fakeDisk = (on: On) => {
   const board = new Map<string, string>()
   const other = new Map<string, string>()
-  const inBoard = (path: string) => path.replace(/\\/g, '/').startsWith(BOARD)
+  const inBoard = (path: string) => local(path).startsWith(BOARD)
   const name = (path: string) => path.split(/[\\/]/).pop() ?? path
   on('fs.write', (_, e) => {
     expect(inBoard(e.path)).toBe(true)
@@ -39,7 +49,7 @@ const fakeDisk = (on: On) => {
   on('fs.read', (_, e) => {
     const text = inBoard(e.path)
       ? board.get(name(e.path))
-      : other.get(e.path.replace(/\\/g, '/'))
+      : other.get(local(e.path))
     if (text === undefined) throw new Error('ENOENT')
     return { value: text }
   })
@@ -65,6 +75,12 @@ const engine = (on: On, now: number, vars: Record<string, string> = {}) => {
   on('clock.now', () => ({ value: now }))
   on('clock.every', () => ({ deny: 'no timers in this test' }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
+  // The engine's own band, drawn where the mod hands the band on.
+  on('ui.render', ($, e) => {
+    const { Text } = $.ui.resolve(e)
+
+    return <Text>engine</Text>
+  })
 }
 
 const other = (status: Entry['status'], since: number): Entry => ({
@@ -113,6 +129,7 @@ test('a session that is working or idle stays out of the band', async ($, on) =>
 
   const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
   expect(await ui.find({ type: 'Text', text: /Waiting on you/ })).toBeUndefined()
+  expect((await ui.find({ type: 'Text', text: /engine/ }))?.text).toBe('engine')
   await ui.unmount()
 })
 
@@ -125,6 +142,7 @@ test('a session gone quiet for over 90s is left off', async ($, on) => {
 
   const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
   expect(await ui.find({ type: 'Text', text: /auth refactor/ })).toBeUndefined()
+  expect((await ui.find({ type: 'Text', text: /engine/ }))?.text).toBe('engine')
   await ui.unmount()
 })
 
@@ -166,7 +184,7 @@ test('a session the app runs takes its sidebar name', async ($, on) => {
     CLAUDE_CODE_ORGANIZATION_UUID: ORG,
     APPDATA: APP_DATA,
   })
-  const record = `${APP_DATA.replace(/\\/g, '/')}/Claude/claude-code-sessions/${ACCOUNT}/${ORG}/local_ab12-cd34.json`
+  const record = `${local(APP_DATA)}/Claude/claude-code-sessions/${ACCOUNT}/${ORG}/local_ab12-cd34.json`
   files.set(record, JSON.stringify({ sessionId: 'local_ab12-cd34', title: 'Mods for Claude Code Desktop' }))
 
   await $.session.start(start)

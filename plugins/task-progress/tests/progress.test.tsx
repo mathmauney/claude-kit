@@ -19,8 +19,18 @@ const BAND = {
   },
 } as const
 
-const DIR = 'C:/Users/tester/.claude/task-progress/'
-const BOARD = 'C:/Users/tester/.claude/attention-board/'
+const DIR = 'Users/tester/.claude/task-progress/'
+const BOARD = 'Users/tester/.claude/attention-board/'
+
+// A path from the tester's home down, with forward slashes. Off Windows a
+// C:\ home is no absolute path, so the engine roots it in the plugin folder
+// before a hook sees it; comparing from Users/tester/ on works on both.
+const local = (path: string) => {
+  const forward = path.replace(/\\/g, '/')
+  const at = forward.indexOf('Users/tester/')
+
+  return at === -1 ? forward : forward.slice(at)
+}
 
 // The shared folder, held in memory by file name; `board` stands for
 // attention-board's folder beside it.
@@ -28,7 +38,7 @@ const fakeDisk = (on: On, board = new Map<string, string>()) => {
   const files = new Map<string, string>()
   const name = (path: string) => path.split(/[\\/]/).pop() ?? path
   const under = (path: string, folder: string) =>
-    `${path.replace(/\\/g, '/')}/`.startsWith(folder)
+    `${local(path)}/`.startsWith(folder)
   const holder = (path: string) =>
     under(path, DIR) ? files : under(path, BOARD) ? board : undefined
   on('fs.write', (_, e) => {
@@ -64,6 +74,12 @@ const engine = (on: On, now: number) => {
   on('clock.now', () => ({ value: now }))
   on('clock.every', () => ({ deny: 'no timers in this test' }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
+  // The engine's own band, drawn where the mod hands the band on.
+  on('ui.render', ($, e) => {
+    const { Text } = $.ui.resolve(e)
+
+    return <Text>engine</Text>
+  })
 }
 
 // Stands for the tools themselves: each call answers, TaskCreate with an id.
@@ -144,6 +160,7 @@ test('done and start move steps out of order; a finished list drops off', async 
 
   const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
   expect(await ui.find({ type: 'Text', text: /Progress/ })).toBeUndefined()
+  expect((await ui.find({ type: 'Text', text: /engine/ }))?.text).toBe('engine')
   await ui.unmount()
 })
 
@@ -158,6 +175,7 @@ test('a session with no task list shows no band', async ($, on) => {
   expect(files.has('me.json')).toBe(false)
   const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
   expect(await ui.find({ type: 'Text', text: /Progress/ })).toBeUndefined()
+  expect((await ui.find({ type: 'Text', text: /engine/ }))?.text).toBe('engine')
   await ui.unmount()
 })
 
