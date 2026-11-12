@@ -19,7 +19,7 @@ const HEARTBEAT_MS = 20_000
 const STALE_MS = 90_000
 // How often a session looks up its own sidebar name, to follow renames.
 const TITLE_MS = 15_000
-const BAR_CELLS = 10
+const MAX_DOTS = 20
 const MAX_SHOWN = 6
 
 // The desktop app opens a session from a link of this form.
@@ -50,11 +50,13 @@ const countDone = (steps: readonly Step[]) =>
 const isFinished = (steps: readonly Step[]) =>
   steps.length > 0 && countDone(steps) === steps.length
 
-// A row of same-size dots: the done ones in orange, the rest in the text color.
+// One dot per task: the done ones in orange, the rest in the text color. A
+// list longer than MAX_DOTS is scaled down to that many.
 const bar = (done: number, total: number) => {
-  const filled = total === 0 ? 0 : Math.round((done / total) * BAR_CELLS)
+  const cells = Math.min(total, MAX_DOTS)
+  const filled = total === 0 ? 0 : Math.round((done / total) * cells)
 
-  return { done: '●'.repeat(filled), left: '●'.repeat(BAR_CELLS - filled) }
+  return { done: '●'.repeat(filled), left: '●'.repeat(cells - filled) }
 }
 
 const isStatus = (value: unknown): value is StepStatus =>
@@ -378,35 +380,39 @@ export const register: Register = on => {
     const shown = await read($, rows)
     if (e.props.hasSurvey || shown.length === 0) return next(e)
     const { Box, Button, Text } = $.ui.resolve(e)
+    const visible = shown.slice(0, MAX_SHOWN)
+    const nameOf = (row: Row) => (row.isSelf ? `${row.label} (here)` : row.label)
+    // Names sit in one column as wide as the longest, so the dots line up.
+    const nameWidth = Math.max(...visible.map(row => nameOf(row).length)) + 1
 
     return (
       <Box flexDirection="column">
         <Text weight="semibold">Progress</Text>
-        {shown.slice(0, MAX_SHOWN).map(row => {
+        {visible.map(row => {
           const done = countDone(row.steps)
           const total = row.steps.length
-          const name = row.isSelf ? `${row.label} (here)` : row.label
-
+          const name = nameOf(row)
           const line = bar(done, total)
 
-          // One line each, bar first so the bars line up down the band.
+          // One line each: the name, then a dot per task.
           return (
             <Box flexDirection="row" gap={1}>
+              <Box width={nameWidth}>
+                {row.isSelf || sessionLink(row.hostId) === undefined ? (
+                  <Text dimColor={row.isSelf}>{name}</Text>
+                ) : (
+                  <Button
+                    key={`go-${row.id}`}
+                    plain
+                    label={name}
+                    onPress={() => openSession($, row)}
+                  />
+                )}
+              </Box>
               <Box flexDirection="row">
                 <Text color="claude">{line.done}</Text>
                 <Text color="text">{line.left}</Text>
               </Box>
-              <Text>{`${done}/${total}`.padEnd(5)}</Text>
-              {row.isSelf || sessionLink(row.hostId) === undefined ? (
-                <Text dimColor={row.isSelf}>{name}</Text>
-              ) : (
-                <Button
-                  key={`go-${row.id}`}
-                  plain
-                  label={name}
-                  onPress={() => openSession($, row)}
-                />
-              )}
             </Box>
           )
         })}

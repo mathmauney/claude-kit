@@ -99,7 +99,7 @@ const plan = (count: number) =>
     status: i === 0 ? 'in_progress' : 'pending',
   }))
 
-test('a 12-step plan that advances twice shows 2/12 for this session', async ($, on) => {
+test('a 12-step plan that advances twice shows 2 of 12 dots for this session', async ($, on) => {
   const files = fakeDisk(on)
   engine(on, 1_000)
   tools(on)
@@ -116,7 +116,9 @@ test('a 12-step plan that advances twice shows 2/12 for this session', async ($,
   for (const surface of ['terminal', 'desktop'] as const) {
     const ui = await $.ui.mount({ ...BAND, surface })
     expect((await ui.find({ type: 'Text', text: /here/ }))?.text).toBe('my-feature (here)')
-    expect((await ui.find({ type: 'Text', text: /2\/12/ }))?.text).toBe('2/12 ')
+    // One dot per task: 2 done, 10 to go.
+    expect(await ui.find({ type: 'Text', text: /^●{2}$/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /^●{10}$/ })).toBeDefined()
     await ui.unmount()
   }
 })
@@ -177,7 +179,8 @@ test('other sessions show; stale, ended and finished ones drop off', async ($, o
   const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
   expect(await ui.find({ type: 'Button', key: 'go-a' })).toBeDefined()
   expect(await ui.find({ type: 'Button', key: 'go-b' })).toBeDefined()
-  expect((await ui.find({ type: 'Text', text: /3\/10/ }))?.text).toBe('3/10 ')
+  // 3 of 10 done: 7 dots still to go.
+  expect(await ui.find({ type: 'Text', text: /^●{7}$/ })).toBeDefined()
   expect(await ui.find({ type: 'Button', key: 'go-old' })).toBeUndefined()
   expect(await ui.find({ type: 'Button', key: 'go-done' })).toBeUndefined()
   expect(await ui.find({ type: 'Button', key: 'go-gone' })).toBeUndefined()
