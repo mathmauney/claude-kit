@@ -22,14 +22,18 @@ class Reply:
 
 
 def chat(model, system, prompt, *, num_ctx, timeout, url, client=None):
-    if model.lower().startswith("qwen"):
-        system = system + "\n/no_think"
+    qwen = model.lower().startswith("qwen")
+    if qwen:
+        system = system + "\n/no_think"  # for Ollama versions that ignore the think flag
     body = {
         "model": model,
         "stream": False,
         "options": {"num_ctx": num_ctx},
         "messages": [{"role": "system", "content": system}, {"role": "user", "content": prompt}],
     }
+    if qwen:
+        # Newer Ollama ignores /no_think and reasons into message.thinking unless told not to.
+        body["think"] = False
     own = client is None
     client = client or httpx.Client(timeout=timeout, trust_env=False)
     t0 = time.monotonic()

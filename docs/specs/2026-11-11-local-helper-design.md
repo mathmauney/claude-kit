@@ -52,7 +52,7 @@ Requires `uv` on PATH and Ollama at `http://localhost:11434`. A marketplace entr
 
 ### ollama.py
 
-POSTs to `/api/chat` with `stream: false` and `options.num_ctx`. It uses `httpx`, not the Ollama SDK. It returns the text, `prompt_eval_count`, `eval_count` and elapsed seconds. It appends `/no_think` to the system prompt for Qwen models only. Errors are raised as a single `LocalModelError` type (unreachable, timeout, HTTP error).
+POSTs to `/api/chat` with `stream: false` and `options.num_ctx`. It uses `httpx`, not the Ollama SDK. It returns the text, `prompt_eval_count`, `eval_count` and elapsed seconds. For Qwen models only, it sends `think: false` and also appends `/no_think` to the system prompt (for older Ollama versions that lack the flag). Errors are raised as a single `LocalModelError` type (unreachable, timeout, HTTP error).
 
 ### chunking.py
 

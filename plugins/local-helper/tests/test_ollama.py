@@ -31,6 +31,7 @@ def test_chat_sends_request_and_parses_reply():
     assert seen["body"]["options"] == {"num_ctx": 4096}
     assert seen["body"]["messages"][0] == {"role": "system", "content": "sys\n/no_think"}
     assert seen["body"]["messages"][1] == {"role": "user", "content": "hi"}
+    assert seen["body"]["think"] is False
 
 
 def test_no_think_only_for_qwen():
@@ -42,6 +43,7 @@ def test_no_think_only_for_qwen():
 
     reply = call(handler, model="gpt-oss:20b")
     assert seen["body"]["messages"][0]["content"] == "sys"
+    assert "think" not in seen["body"]
     assert (reply.prompt_tokens, reply.output_tokens) == (0, 0)
 
 
