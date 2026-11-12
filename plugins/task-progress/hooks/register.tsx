@@ -17,8 +17,6 @@ const REFRESH_MS = 3_000
 const HEARTBEAT_MS = 20_000
 // A session that has not written for this long was closed without saying so.
 const STALE_MS = 90_000
-// How long a finished list stays in the band.
-const FINISHED_MS = 10 * 60_000
 // How often a session looks up its own sidebar name, to follow renames.
 const TITLE_MS = 15_000
 const BAR_CELLS = 8
@@ -199,6 +197,38 @@ async function note($: EngineInterface, steps?: Step[], isEnded = false) {
   }
 }
 
+// The sessions attention-board lists as waiting on you (a permission or a
+// question). Its files sit beside this mod's folder, one per session id, the
+// same ids this mod uses. Without attention-board the folder is missing and
+// nothing is hidden.
+async function waitingOnYou($: EngineInterface, now: number) {
+  const board = `${dir.slice(0, dir.lastIndexOf('/'))}/attention-board`
+  const ids = new Set<string>()
+  let files: Array<{ name: string; kind: string }> = []
+  try {
+    files = await $.fs.list(board)
+  } catch {
+    return ids
+  }
+  for (const file of files) {
+    if (file.kind !== 'file' || !file.name.endsWith('.json')) continue
+    try {
+      const entry = JSON.parse(await $.fs.read(`${board}/${file.name}`)) as {
+        id?: unknown
+        status?: unknown
+        heartbeat?: unknown
+      }
+      const isWaiting = entry.status === 'approval' || entry.status === 'question'
+      const isFresh = typeof entry.heartbeat === 'number' && now - entry.heartbeat <= STALE_MS
+      if (typeof entry.id === 'string' && isWaiting && isFresh) ids.add(entry.id)
+    } catch {
+      // A file caught mid-write: skip it this round.
+    }
+  }
+
+  return ids
+}
+
 async function refresh($: EngineInterface) {
   if (dir === '' || me === null) return
   const now = await $.clock.now()
@@ -208,6 +238,7 @@ async function refresh($: EngineInterface) {
   } catch {
     files = []
   }
+  const waiting = await waitingOnYou($, now)
   const found: Row[] = []
   for (const file of files) {
     if (file.kind !== 'file' || !file.name.endsWith('.json')) continue
@@ -217,22 +248,18 @@ async function refresh($: EngineInterface) {
       // This session's own list comes from memory, the freshest copy.
       if (isSelf || !Array.isArray(entry.steps)) continue
       if (entry.isEnded === true || now - entry.heartbeat > STALE_MS) continue
+      // Already in attention-board's "Waiting on you" band.
+      if (waiting.has(entry.id)) continue
       found.push({ ...entry, isSelf: false })
     } catch {
       // A file caught mid-write, or not ours: skip it this round.
     }
   }
   if (me.steps.length > 0) found.push({ ...me, isSelf: true })
-  const shown = found.filter(
-    row => row.steps.length > 0 && !(isFinished(row.steps) && now - row.updated > FINISHED_MS),
-  )
-  // Lists still going first, the most recently moved first; this session last.
-  shown.sort(
-    (a, b) =>
-      Number(a.isSelf) - Number(b.isSelf) ||
-      Number(isFinished(a.steps)) - Number(isFinished(b.steps)) ||
-      b.updated - a.updated,
-  )
+  // A finished list is waiting for you, not making progress: it drops off.
+  const shown = found.filter(row => row.steps.length > 0 && !isFinished(row.steps))
+  // The most recently moved first; this session last.
+  shown.sort((a, b) => Number(a.isSelf) - Number(b.isSelf) || b.updated - a.updated)
   const drawn = JSON.stringify(shown)
   if (drawn !== lastDrawn) {
     lastDrawn = drawn
@@ -352,16 +379,19 @@ export const register: Register = on => {
     const { Box, Button, Text } = $.ui.resolve(e)
 
     return (
-      <Box flexDirection="row" flexWrap="wrap" gap={1}>
-        <Text weight="semibold">Progress:</Text>
+      <Box flexDirection="column">
+        <Text weight="semibold">Progress</Text>
         {shown.slice(0, MAX_SHOWN).map(row => {
           const done = countDone(row.steps)
           const total = row.steps.length
-          const isDone = done === total
           const name = row.isSelf ? `${row.label} (here)` : row.label
 
+          // One line each, bar first so the bars line up down the band.
           return (
-            <Box flexDirection="row">
+            <Box flexDirection="row" gap={1}>
+              <Text>
+                {bar(done, total)} {`${done}/${total}`.padEnd(5)}
+              </Text>
               {row.isSelf || sessionLink(row.hostId) === undefined ? (
                 <Text dimColor={row.isSelf}>{name}</Text>
               ) : (
@@ -372,10 +402,6 @@ export const register: Register = on => {
                   onPress={() => openSession($, row)}
                 />
               )}
-              <Text color={isDone ? 'success' : undefined} dimColor={isDone}>
-                {' '}
-                {bar(done, total)} {isDone ? '✓' : `${done}/${total}`}
-              </Text>
             </Box>
           )
         })}

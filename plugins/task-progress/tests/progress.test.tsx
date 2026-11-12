@@ -20,31 +20,40 @@ const BAND = {
 } as const
 
 const DIR = 'C:/Users/tester/.claude/task-progress/'
+const BOARD = 'C:/Users/tester/.claude/attention-board/'
 
-// The shared folder, held in memory by file name.
-const fakeDisk = (on: On) => {
+// The shared folder, held in memory by file name; `board` stands for
+// attention-board's folder beside it.
+const fakeDisk = (on: On, board = new Map<string, string>()) => {
   const files = new Map<string, string>()
   const name = (path: string) => path.split(/[\\/]/).pop() ?? path
-  const inDir = (path: string) => path.replace(/\\/g, '/').startsWith(DIR)
+  const under = (path: string, folder: string) =>
+    `${path.replace(/\\/g, '/')}/`.startsWith(folder)
+  const holder = (path: string) =>
+    under(path, DIR) ? files : under(path, BOARD) ? board : undefined
   on('fs.write', (_, e) => {
-    expect(inDir(e.path)).toBe(true)
+    expect(under(e.path, DIR)).toBe(true)
     files.set(name(e.path), e.text)
     return { value: undefined }
   })
   on('fs.read', (_, e) => {
-    const text = inDir(e.path) ? files.get(name(e.path)) : undefined
+    const text = holder(e.path)?.get(name(e.path))
     if (text === undefined) throw new Error('ENOENT')
     return { value: text }
   })
-  on('fs.list', () => ({
-    value: [...files.keys()].map(file => ({
-      name: file,
-      kind: 'file' as const,
-      size: 1,
-      mtimeMs: 0,
-      isLink: false,
-    })),
-  }))
+  on('fs.list', (_, e) => {
+    const folder = holder(e.path)
+    if (folder === undefined) throw new Error('ENOENT')
+    return {
+      value: [...folder.keys()].map(file => ({
+        name: file,
+        kind: 'file' as const,
+        size: 1,
+        mtimeMs: 0,
+        isLink: false,
+      })),
+    }
+  })
 
   return files
 }
@@ -107,12 +116,12 @@ test('a 12-step plan that advances twice shows 2/12 for this session', async ($,
   for (const surface of ['terminal', 'desktop'] as const) {
     const ui = await $.ui.mount({ ...BAND, surface })
     expect((await ui.find({ type: 'Text', text: /here/ }))?.text).toBe('my-feature (here)')
-    expect((await ui.find({ type: 'Text', text: /2\/12/ }))?.text).toBe(' █░░░░░░░ 2/12')
+    expect((await ui.find({ type: 'Text', text: /2\/12/ }))?.text).toBe('█░░░░░░░ 2/12 ')
     await ui.unmount()
   }
 })
 
-test('done and start move steps out of order; wrap-up fills the bar', async ($, on) => {
+test('done and start move steps out of order; a finished list drops off', async ($, on) => {
   const files = fakeDisk(on)
   engine(on, 1_000)
   tools(on)
@@ -132,7 +141,7 @@ test('done and start move steps out of order; wrap-up fills the bar', async ($, 
   expect(mine().steps.every(step => step.status === 'completed')).toBe(true)
 
   const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
-  expect((await ui.find({ type: 'Text', text: /✓/ }))?.text).toBe(' ████████ ✓')
+  expect(await ui.find({ type: 'Text', text: /Progress/ })).toBeUndefined()
   await ui.unmount()
 })
 
@@ -150,16 +159,16 @@ test('a session with no task list shows no band', async ($, on) => {
   await ui.unmount()
 })
 
-test('other sessions show; stale ones and lists finished over 10 minutes drop off', async ($, on) => {
+test('other sessions show; stale, ended and finished ones drop off', async ($, on) => {
   const files = fakeDisk(on)
   const now = 1_000_000
   engine(on, now)
   files.set('a.json', JSON.stringify(other('a', 3, 10, now - 5_000)))
-  files.set('b.json', JSON.stringify(other('b', 4, 4, now - 60_000)))
+  files.set('b.json', JSON.stringify(other('b', 1, 4, now - 60_000)))
   files.set('old.json', JSON.stringify(other('old', 2, 5, now - 200_000)))
   files.set(
     'done.json',
-    JSON.stringify({ ...other('done', 5, 5, now - 11 * 60_000), heartbeat: now - 1_000 }),
+    JSON.stringify(other('done', 5, 5, now - 1_000)),
   )
   files.set('gone.json', JSON.stringify({ ...other('gone', 1, 5, now - 1_000), isEnded: true }))
 
@@ -168,10 +177,32 @@ test('other sessions show; stale ones and lists finished over 10 minutes drop of
   const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
   expect(await ui.find({ type: 'Button', key: 'go-a' })).toBeDefined()
   expect(await ui.find({ type: 'Button', key: 'go-b' })).toBeDefined()
-  expect((await ui.find({ type: 'Text', text: /3\/10/ }))?.text).toBe(' ██░░░░░░ 3/10')
+  expect((await ui.find({ type: 'Text', text: /3\/10/ }))?.text).toBe('██░░░░░░ 3/10 ')
   expect(await ui.find({ type: 'Button', key: 'go-old' })).toBeUndefined()
   expect(await ui.find({ type: 'Button', key: 'go-done' })).toBeUndefined()
   expect(await ui.find({ type: 'Button', key: 'go-gone' })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('a session waiting on you in attention-board is left out', async ($, on) => {
+  const now = 1_000_000
+  const board = new Map<string, string>()
+  const files = fakeDisk(on, board)
+  engine(on, now)
+  files.set('a.json', JSON.stringify(other('a', 3, 10, now - 5_000)))
+  files.set('b.json', JSON.stringify(other('b', 1, 4, now - 5_000)))
+  files.set('c.json', JSON.stringify(other('c', 2, 6, now - 5_000)))
+  board.set('a.json', JSON.stringify({ id: 'a', status: 'question', heartbeat: now - 1_000 }))
+  board.set('b.json', JSON.stringify({ id: 'b', status: 'working', heartbeat: now - 1_000 }))
+  // Gone quiet in attention-board, so not shown there: keep its bar.
+  board.set('c.json', JSON.stringify({ id: 'c', status: 'approval', heartbeat: now - 200_000 }))
+
+  await $.session.start(start)
+
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  expect(await ui.find({ type: 'Button', key: 'go-a' })).toBeUndefined()
+  expect(await ui.find({ type: 'Button', key: 'go-b' })).toBeDefined()
+  expect(await ui.find({ type: 'Button', key: 'go-c' })).toBeDefined()
   await ui.unmount()
 })
 

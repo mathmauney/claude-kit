@@ -9,7 +9,7 @@ export type Entry = {
   label: string
   hostId?: string
   steps: Step[]
-  // When the list last changed; a finished list drops off 10 minutes after.
+  // When the list last changed; the band puts the most recent first.
   updated: number
   heartbeat: number
   isEnded?: boolean
