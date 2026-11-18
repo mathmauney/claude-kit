@@ -139,7 +139,8 @@ def remind_text(state, now, script):
     last = state.get("last_check")
     if last and now - last["t"] < QUIET_S and last["verdict"] == "go" and last.get("comfortable"):
         return ""
-    cmd = 'python "%s" check' % script.replace("\\", "/")
+    # The interpreter running this hook, since macOS has python3 but no python.
+    cmd = '"%s" "%s" check' % (sys.executable.replace("\\", "/"), script.replace("\\", "/"))
     text = ("usage-guard: before working on this, call mcp__ccd_session_mgmt__get_usage and pipe its JSON "
             "into `%s` (heredoc on stdin), then act on the verdict as the usage-guard skill says." % cmd)
     if last and last["verdict"] in ("wrap-up", "stop"):
@@ -149,7 +150,8 @@ def remind_text(state, now, script):
 
 def cmd_check():
     data = json.loads(sys.stdin.buffer.read().decode("utf-8-sig"))
-    plan = data.get("plan", data)
+    # The whole get_usage result, or its "plan" object, whose own "plan" is the plan's name.
+    plan = data["plan"] if isinstance(data.get("plan"), dict) else data
     now = time.time()
     state = load_state()
     readings = [r for r in state.get("readings", []) if now - r["t"] <= KEEP_S]

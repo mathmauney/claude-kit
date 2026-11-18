@@ -10,10 +10,10 @@ The user's work is rarely urgent enough to justify running into a usage limit mi
 ## Check
 
 1. Call `mcp__ccd_session_mgmt__get_usage` (load it with ToolSearch `select:mcp__ccd_session_mgmt__get_usage` if it is deferred).
-2. Pipe the result to the script named in the reminder (`scripts/pace.py` in this plugin):
+2. Pipe the result to the command named in the reminder (`scripts/pace.py` in this plugin, run by the reminder's Python):
 
    ```bash
-   python "<path>/pace.py" check <<'EOF'
+   "<python>" "<path>/pace.py" check <<'EOF'
    <the get_usage JSON, or just its "plan" object>
    EOF
    ```

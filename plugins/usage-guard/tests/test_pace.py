@@ -98,6 +98,9 @@ class Remind(unittest.TestCase):
     def test_no_history_reminds(self):
         self.assertIn("get_usage", pace.remind_text({}, NOW, "pace.py"))
 
+    def test_reminder_names_the_running_python(self):
+        self.assertIn(sys.executable.replace("\\", "/"), pace.remind_text({}, NOW, "pace.py"))
+
     def test_quiet_after_recent_comfortable_go(self):
         state = {"last_check": {"t": NOW - 600, "verdict": "go", "comfortable": True}}
         self.assertEqual(pace.remind_text(state, NOW, "pace.py"), "")
@@ -131,6 +134,15 @@ class Cli(unittest.TestCase):
             quiet = subprocess.run([sys.executable, SCRIPT, "remind"], input="{}",
                                    stdout=subprocess.PIPE, universal_newlines=True, env=env, check=True).stdout
             self.assertEqual(quiet, "")
+
+    def test_check_takes_the_plan_object_alone(self):
+        now = time.time()
+        alone = dict(plan(win("5-hour limit", 10, 4 * H, now)), plan="Team")
+        with tempfile.TemporaryDirectory() as home:
+            env = dict(os.environ, USAGE_GUARD_HOME=home)
+            out = subprocess.run([sys.executable, SCRIPT, "check"], input=json.dumps(alone),
+                                 stdout=subprocess.PIPE, universal_newlines=True, env=env, check=True).stdout
+            self.assertTrue(out.startswith("go:"), out)
 
 
 if __name__ == "__main__":
