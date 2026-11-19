@@ -66,6 +66,9 @@ let timers: Array<{ cancel: () => void }> = []
 let titleFile: string | undefined
 // When the sidebar name was last looked up; undefined looks it up at once.
 let titleReadAt: number | undefined
+// The question this turn's next-step box puts to you (the desktop app's
+// wrap_up), shown once the turn ends; undefined when the box asks nothing.
+let boxAsk: string | undefined
 
 // The shared folder: attention-board/ in Claude Code's config folder, the same
 // for every copy of the mod wherever it is installed from.
@@ -239,14 +242,19 @@ export const register: Register = on => {
 
   on('turn.start', async ($, e, next) => {
     const started = await next(e)
-    if (e.agentId === undefined) await note($, { status: 'working', detail: '' })
+    if (e.agentId === undefined) {
+      boxAsk = undefined
+      await note($, { status: 'working', detail: '' })
+    }
 
     return started
   })
 
   on('turn.complete', async ($, e, next) => {
     const done = await next(e)
-    if (e.agentId === undefined) await note($, { status: 'idle', detail: '' })
+    if (e.agentId === undefined) {
+      await note($, boxAsk === undefined ? { status: 'idle', detail: '' } : { status: 'question', detail: boxAsk })
+    }
 
     return done
   })
@@ -263,6 +271,9 @@ export const register: Register = on => {
       await note($, { status: 'question', detail: 'waiting for your pick' })
     } else if (e.tool === 'ExitPlanMode') {
       await note($, { status: 'question', detail: 'plan to approve' })
+    } else if (e.tool === 'mcp__ccd_turn__wrap_up' && e.agentId === undefined) {
+      const ask = (e as { ask?: unknown }).ask
+      boxAsk = typeof ask === 'string' && ask.trim() !== '' ? firstLine(ask, 60) : undefined
     }
     const ran = await next(e)
     if (me !== null && (me.status === 'approval' || me.status === 'question')) {

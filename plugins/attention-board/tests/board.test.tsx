@@ -193,6 +193,28 @@ test('a session the app runs takes its sidebar name', async ($, on) => {
   expect(mine(board).hostId).toBe('local_ab12-cd34')
 })
 
+test('a turn that ends on a next-step question waits on you until you answer', async ($, on) => {
+  const { board } = fakeDisk(on)
+  engine(on, 2_000)
+  on('turn.start', () => ({ turnId: 't1' }))
+  on('turn.complete', () => ({ text: 'Done.' }))
+  on('tool.call', () => ({ result: {} }))
+  const ended = { reason: 'answer', answer: 'Done.', durationMs: 10, isAborted: false } as const
+
+  await $.session.start(start)
+  await $.turn.start({ text: 'Fix the tests', turnId: 't1' })
+  await $.tool.call({ tool: 'mcp__ccd_turn__wrap_up', recap: 'Tests pass.', ask: 'Commit and push?' })
+  await $.turn.complete({ ...ended, turnId: 't1' })
+  expect(mine(board).status).toBe('question')
+  expect(mine(board).detail).toBe('Commit and push?')
+
+  await $.turn.start({ text: 'Commit and push', turnId: 't2' })
+  expect(mine(board).status).toBe('working')
+  await $.tool.call({ tool: 'mcp__ccd_turn__wrap_up', recap: 'Pushed.' })
+  await $.turn.complete({ ...ended, turnId: 't2' })
+  expect(mine(board).status).toBe('idle')
+})
+
 test('a permission prompt marks this session as needing approval', async ($, on) => {
   const { board } = fakeDisk(on)
   engine(on, 3_000)
