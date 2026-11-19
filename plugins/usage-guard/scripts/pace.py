@@ -6,6 +6,8 @@
 
 The rule (see docs/specs/2026-11-11-usage-guard-design.md): for each window, project usage at reset
 as used + rate * time_left, rate being the faster of the window's average and the recent rate.
+Weekly windows count only working time (config.json beside the state file, Mon-Fri 08-17 by default),
+so a reset overnight is not projected at the day's pace; working late adds the next hour.
 stop at used >= 99, wrap-up at projected >= 100 once used >= 80, otherwise go.
 """
 import datetime as dt
@@ -26,11 +28,44 @@ QUIET_BELOW = 85.0
 KEEP_S = 8 * 24 * 3600
 KEEP_N = 500
 RANK = {"unknown": 0, "go": 0, "wrap-up": 1, "stop": 2}
+DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+DEFAULT_WORK = {"work_days": DAYS[:5], "work_hours": [8, 17]}
+
+
+def home():
+    return os.environ.get("USAGE_GUARD_HOME") or os.path.join(os.path.expanduser("~"), ".claude", "usage-guard")
 
 
 def state_path():
-    base = os.environ.get("USAGE_GUARD_HOME") or os.path.join(os.path.expanduser("~"), ".claude", "usage-guard")
-    return os.path.join(base, "state.json")
+    return os.path.join(home(), "state.json")
+
+
+def load_schedule():
+    """Working time from config.json, in local time; None when "work_hours" is null (every hour counts)."""
+    config = dict(DEFAULT_WORK)
+    try:
+        with open(os.path.join(home(), "config.json"), encoding="utf-8") as f:
+            config.update(json.load(f))
+    except (OSError, ValueError):
+        pass
+    if config["work_hours"] is None:
+        return None
+    start, end = config["work_hours"]
+    return {"days": [DAYS.index(d.lower()[:3]) for d in config["work_days"]],
+            "start": float(start), "end": float(end), "tz": None}
+
+
+def working_seconds(a, b, sched):
+    """Seconds between a and b that fall in the schedule's working hours."""
+    total = 0.0
+    day = dt.datetime.fromtimestamp(a, sched["tz"]).replace(hour=0, minute=0, second=0, microsecond=0)
+    while day.timestamp() < b:
+        if day.weekday() in sched["days"]:
+            start = (day + dt.timedelta(hours=sched["start"])).timestamp()
+            end = (day + dt.timedelta(hours=sched["end"])).timestamp()
+            total += max(0.0, min(b, end) - max(a, start))
+        day = (day + dt.timedelta(days=1, hours=12)).replace(hour=0)  # steps over DST changes
+    return total
 
 
 def load_state():
@@ -88,7 +123,7 @@ def recent_rate(readings, label, reset, used, now):
     return max(0.0, (used - best["used"]) / (now - best["t"]))
 
 
-def evaluate(plan, readings, now):
+def evaluate(plan, readings, now, sched=None):
     if plan.get("status") != "ok":
         return {"verdict": "unknown", "max_projected": None, "windows": [], "comfortable": False,
                 "reason": "plan usage could not be read (status: %s); carry on" % plan.get("status")}
@@ -101,12 +136,20 @@ def evaluate(plan, readings, now):
         left = max(reset - now, 0.0)
         rates = []
         length = window_length(label)
-        if length and length - left > 0:
-            rates.append(used / (length - left))
+        elapsed, ahead, work = (length or 0.0) - left, left, None
+        if sched and length and label.lower().startswith("weekly"):
+            # Usage comes in working hours, so pace the week by them.
+            elapsed = working_seconds(reset - length, now, sched)
+            work = working_seconds(now, reset, sched)
+            if working_seconds(now, now + 1, sched) == 0:
+                work += min(3600.0, left)  # working late: count the next hour
+            ahead = work
+        if length and elapsed > 0:
+            rates.append(used / elapsed)
         recent = recent_rate(readings, label, reset, used, now)
         if recent is not None:
             rates.append(recent)
-        projected = used + (max(rates) if rates else 0.0) * left
+        projected = used + (max(rates) if rates else 0.0) * ahead
         if used >= STOP_AT:
             verdict = "stop"
         elif projected >= LIMIT and used >= WRAP_FLOOR:
@@ -114,13 +157,15 @@ def evaluate(plan, readings, now):
         else:
             verdict = "go"
         windows.append({"label": label, "used": used, "reset": reset, "left": left,
-                        "projected": projected, "verdict": verdict})
+                        "projected": projected, "verdict": verdict, "work": work})
     if not windows:
         return {"verdict": "unknown", "max_projected": None, "windows": [], "comfortable": False,
                 "reason": "no limit windows reported; carry on"}
 
     worst = max(windows, key=lambda w: (RANK[w["verdict"]], w["projected"]))
     v, lab, used, left = worst["verdict"], worst["label"], worst["used"], fmt_dur(worst["left"])
+    if worst["work"] is not None:
+        left += " (%s working)" % fmt_dur(worst["work"])
     if v == "stop":
         tail = "continuing would spend extra-usage credits" if credits else "work halts at 100% until reset"
         reason = "%s at %.0f%%, resets in %s; %s" % (lab, used, left, tail)
@@ -155,7 +200,7 @@ def cmd_check():
     now = time.time()
     state = load_state()
     readings = [r for r in state.get("readings", []) if now - r["t"] <= KEEP_S]
-    result = evaluate(plan, readings, now)
+    result = evaluate(plan, readings, now, load_schedule())
     for w in result["windows"]:
         readings.append({"t": now, "label": w["label"], "reset": w["reset"], "used": w["used"]})
     state["readings"] = readings[-KEEP_N:]

@@ -6,6 +6,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SCRIPT = os.path.join(HERE, "..", "scripts", "pace.py")
@@ -92,6 +93,74 @@ class Evaluate(unittest.TestCase):
         r = pace.evaluate(plan(win("5-hour limit", 99, 2 * H), credits=True), [], NOW)
         self.assertEqual(r["verdict"], "stop")
         self.assertIn("credits", r["reason"])
+
+
+# Mon-Fri 08:00-19:00, read in UTC so the tests run the same anywhere.
+WORK = {"days": [0, 1, 2, 3, 4], "start": 8.0, "end": 19.0, "tz": dt.timezone.utc}
+
+
+def at(text):
+    return dt.datetime.fromisoformat(text).replace(tzinfo=dt.timezone.utc).timestamp()
+
+
+THU_1PM = at("2026-11-19T13:00")
+FRI_7AM = at("2026-11-20T07:00")
+
+
+def weekly(used, now):
+    return win("Weekly · all models", used, FRI_7AM - now, now)
+
+
+def read_back(label, used, age_s, now):
+    return {"t": now - age_s, "label": label, "reset": FRI_7AM, "used": used}
+
+
+class WorkingHours(unittest.TestCase):
+    def test_working_seconds_skip_nights_and_weekends(self):
+        self.assertEqual(pace.working_seconds(at("2026-11-20T18:00"), at("2026-11-23T09:00"), WORK), 2 * H)
+        self.assertEqual(pace.working_seconds(THU_1PM, FRI_7AM, WORK), 6 * H)
+
+    def test_weekly_projects_over_working_time_only(self):
+        # 2%/h lately: over 18 wall hours 121% (wrap-up), over 6 working hours 97%.
+        readings = [read_back("Weekly · all models", 84, 30 * 60, THU_1PM)]
+        r = pace.evaluate(plan(weekly(85, THU_1PM)), readings, THU_1PM, WORK)
+        self.assertEqual(r["verdict"], "go")
+        self.assertAlmostEqual(r["max_projected"], 97.0, delta=0.1)
+        self.assertIn("6h 0m working", r["reason"])
+
+    def test_without_a_schedule_every_hour_counts(self):
+        readings = [read_back("Weekly · all models", 84, 30 * 60, THU_1PM)]
+        r = pace.evaluate(plan(weekly(85, THU_1PM)), readings, THU_1PM)
+        self.assertEqual(r["verdict"], "wrap-up")
+
+    def test_working_late_counts_the_next_hour(self):
+        late = at("2026-11-19T22:00")
+        slow = [read_back("Weekly · all models", 84, 30 * 60, late)]
+        self.assertEqual(pace.evaluate(plan(weekly(85, late)), slow, late, WORK)["verdict"], "go")
+        fast = [read_back("Weekly · all models", 90, 30 * 60, late)]
+        r = pace.evaluate(plan(weekly(95, late)), fast, late, WORK)
+        self.assertEqual(r["verdict"], "wrap-up")
+        self.assertAlmostEqual(r["max_projected"], 105.0, delta=0.1)
+
+    def test_five_hour_window_keeps_wall_time(self):
+        late = at("2026-11-19T22:00")
+        five = win("5-hour limit", 85, 2 * H, late)
+        readings = [{"t": late - 30 * 60, "label": "5-hour limit", "reset": late + 2 * H, "used": 80}]
+        self.assertEqual(pace.evaluate(plan(five), readings, late, WORK)["verdict"], "wrap-up")
+
+    def test_schedule_defaults_and_config(self):
+        with tempfile.TemporaryDirectory() as home:
+            env = {"USAGE_GUARD_HOME": home}
+            with mock.patch.dict(os.environ, env):
+                sched = pace.load_schedule()
+                self.assertEqual((sched["days"], sched["start"], sched["end"]), ([0, 1, 2, 3, 4], 8.0, 17.0))
+                with open(os.path.join(home, "config.json"), "w") as f:
+                    json.dump({"work_days": ["mon", "tue", "sat"], "work_hours": [9, 17.5]}, f)
+                sched = pace.load_schedule()
+                self.assertEqual((sched["days"], sched["start"], sched["end"]), ([0, 1, 5], 9.0, 17.5))
+                with open(os.path.join(home, "config.json"), "w") as f:
+                    json.dump({"work_hours": None}, f)
+                self.assertIsNone(pace.load_schedule())
 
 
 class Remind(unittest.TestCase):
