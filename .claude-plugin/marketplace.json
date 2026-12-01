@@ -18,6 +18,11 @@
       "description": "A band above the prompt with a progress bar for each open session's task list"
     },
     {
+      "name": "review-kit",
+      "source": "./plugins/review-kit",
+      "description": "PR reviews on top of /code-review: latest-target-branch checks, one-click verdicts, re-review on push, and /review-queue for every PR waiting on you"
+    },
+    {
       "name": "spare-capacity",
       "source": "./plugins/spare-capacity",
       "description": "Spends spare plan capacity on verified bug hunts, small reviewed fixes and mutation-checked tests across your repos"

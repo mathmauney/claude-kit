@@ -1,0 +1,5 @@
+{
+  "name": "review-kit",
+  "version": "0.1.0",
+  "description": "PR review workflow on top of /code-review: review against the latest target branch, one-click verdicts, a watch that re-reviews new pushes, and /review-queue to start a review session for every PR waiting on you"
+}
