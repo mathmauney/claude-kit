@@ -1,0 +1,38 @@
+{
+  "data_dir": "~/spare-capacity",
+  "daily_note": null,
+  "reference_repos": [
+    {"path": "~/code/shared-schemas", "note": "JSON schemas the API and worker exchange"}
+  ],
+  "hunt_focus": [
+    "drift between what this code produces or consumes and the schemas in shared-schemas"
+  ],
+  "data_rules": [
+    "Don't read real user, customer or production data, keys or `.env` files. Use synthetic inputs."
+  ],
+  "labels": {"auto_fix": "auto-fix", "needs_decision": "needs-decision"},
+  "without_usage": {"max_agents": 0},
+  "repos": {
+    "my-api": {
+      "path": "~/code/my-api",
+      "github": "me/my-api",
+      "default_branch": "main",
+      "aliases": ["api"],
+      "setup_copies": [["config/settings.example.yml", "config/settings.yml"]],
+      "agent_notes": "Run tests with `DATABASE_URL=sqlite://` and `STRIPE_KEY=test-dummy`.",
+      "test_hunt": {
+        "run_note": "Run from `<root>`: `( cd <root> && env -i PATH=/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin HOME=<scratch> PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=<root> DATABASE_URL=sqlite:// <python> -m pytest -p no:cacheprovider -q <test path> )`. Tests that need a service you can't start count as `could_not_run`.",
+        "suite_target": "tests"
+      }
+    },
+    "my-web": {
+      "path": "~/code/my-web",
+      "github": "me/my-web",
+      "aliases": ["web"]
+    },
+    "scripts": {
+      "path": "~/code/scripts",
+      "fix": false
+    }
+  }
+}

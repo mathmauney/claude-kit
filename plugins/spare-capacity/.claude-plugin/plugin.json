@@ -1,0 +1,5 @@
+{
+  "name": "spare-capacity",
+  "version": "0.1.0",
+  "description": "Spends spare Claude plan capacity on verified bug hunts, small reviewed fixes and mutation-checked tests across your repos, stopping before the 5-hour window fills"
+}
