@@ -1,6 +1,4 @@
 """local-helper settings: defaults <- ~/.claude/local-helper.json <- LOCAL_HELPER_* env vars.
-
-Standard library only and Python 3.7 compatible: the Read gate hook imports it.
 """
 import fnmatch
 import json
@@ -11,7 +9,6 @@ DEFAULTS = {
     "strong_model": "gpt-oss:20b",
     "num_ctx": 32768,
     "timeout_s": 120,
-    "gate_min_lines": 350,
     "glob_max_files": 50,
     "glob_max_bytes": 2 * 1024 * 1024,
     "file_max_bytes": 2 * 1024 * 1024,

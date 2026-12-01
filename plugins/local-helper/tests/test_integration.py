@@ -1,14 +1,25 @@
 import pytest
 
 import config
-import gate_read
+import urllib.request
+
 import tools
 
 CFG = config.load()
 
+
+def ollama_up(url, timeout=1):
+    try:
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        with opener.open(url + "/api/tags", timeout=timeout) as resp:
+            return resp.status == 200
+    except Exception:
+        return False
+
+
 pytestmark = [
     pytest.mark.ollama,
-    pytest.mark.skipif(not gate_read.ollama_up(CFG["ollama_url"], timeout=1), reason="Ollama is not running"),
+    pytest.mark.skipif(not ollama_up(CFG["ollama_url"]), reason="Ollama is not running"),
 ]
 
 PY = '''import os

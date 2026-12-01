@@ -25,7 +25,4 @@ Four MCP tools run a small local model (qwen3:14b by default) on this machine. T
 - Treat answers as leads. Before acting, confirm with a ranged Read (offset/limit) at the anchors or citations.
 - Inspect or run a drafted file before calling the work done. A `.draft` (or `.draft.N`) file means the target already existed: compare, then rename it yourself. Use absolute paths in every tool call.
 - If an answer is vague or contradicts itself, retry once with `model: "strong"`.
-
-## The Read gate
-
-Reads of text files with 350+ lines and no offset/limit are denied while Ollama is running. Use `summarize_file`, or Read with offset/limit. If you truly need the whole file, Read it with an explicit limit. If a local tool says the model is unavailable, read the file yourself in ranges.
+- If a local tool says the model is unavailable, read the file yourself in ranges.

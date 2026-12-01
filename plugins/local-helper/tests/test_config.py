@@ -10,7 +10,6 @@ def test_defaults_when_no_file_or_env(tmp_path):
     assert cfg["model"] == "qwen3:14b"
     assert cfg["strong_model"] == "gpt-oss:20b"
     assert cfg["num_ctx"] == 32768
-    assert cfg["gate_min_lines"] == 350
     assert cfg["glob_max_bytes"] == 2 * 1024 * 1024
     assert cfg["ollama_url"] == "http://localhost:11434"
 

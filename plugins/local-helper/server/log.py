@@ -1,6 +1,6 @@
 """Usage log: one JSON object per line in <home>/usage.jsonl, plus a `report` command.
 
-Standard library only and Python 3.7 compatible: the Read gate hook imports it.
+Gate records in the report come from the Read gate hook, which has since been removed.
 """
 import argparse
 import datetime as dt
@@ -26,7 +26,7 @@ def now_iso():
 
 
 def append(record, path=None):
-    """Append one record. Never raises: a failed log write must not break a tool or the gate."""
+    """Append one record. Never raises: a failed log write must not break a tool."""
     path = path or log_path()
     rec = dict(record)
     rec.setdefault("ts", now_iso())
