@@ -12,8 +12,6 @@ My own Claude Code mods and skills, kept in one private repository so every comp
 
 ## Install on a computer
 
-This repository is private, so the computer needs a git credential for github.com first: an SSH key on the GitHub account, or `gh auth login` then `gh auth setup-git`. Installing never prompts for one.
-
 At the prompt of a terminal session:
 
 ```
