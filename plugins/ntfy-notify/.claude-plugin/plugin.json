@@ -1,0 +1,43 @@
+{
+  "name": "ntfy-notify",
+  "version": "0.1.0",
+  "description": "Pushes an ntfy notification when a long-running session gets blocked on you while you're away from the computer",
+  "userConfig": {
+    "url": {
+      "type": "string",
+      "title": "ntfy topic URL",
+      "description": "Full topic URL, e.g. https://ntfy.example.com/claude. Empty turns the mod off.",
+      "default": ""
+    },
+    "token": {
+      "type": "string",
+      "title": "ntfy access token",
+      "description": "Sent as a Bearer token. Leave empty for an open topic.",
+      "sensitive": true,
+      "default": ""
+    },
+    "detail": {
+      "type": "string",
+      "title": "How much to say",
+      "description": "full: session name and reason (the box question, the tool needing approval). name: session name and the kind of wait only. none: just that a session is waiting.",
+      "options": [
+        "full",
+        "name",
+        "none"
+      ],
+      "default": "full"
+    },
+    "minWorkMinutes": {
+      "type": "number",
+      "title": "Minimum working time (minutes)",
+      "description": "Only notify when the turn had been working this long before it got blocked.",
+      "default": 10
+    },
+    "idleMinutes": {
+      "type": "number",
+      "title": "Away for (minutes)",
+      "description": "Only notify once the computer has had no keyboard or mouse input this long. 0 notifies at once.",
+      "default": 3
+    }
+  }
+}
