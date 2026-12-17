@@ -129,10 +129,14 @@ async function check($: EngineInterface) {
 }
 
 // A wait begins: notify now or on a later tick, if the turn ran long enough.
+// A box marked blocked skips the length check: the session can't go on until
+// you act, and a short turn woken by a background job (which finds, say, an
+// expired sign-in) is often the end of hours of work. The idle check still
+// keeps it quiet while you're at the computer.
 async function begin($: EngineInterface, kind: Kind, reason: string) {
   if (turnStartedAt === undefined || options.url === '') return
   const worked = (await $.clock.now()) - turnStartedAt
-  if (worked < options.minWorkMinutes * 60_000) return
+  if (kind !== 'blocked' && worked < options.minWorkMinutes * 60_000) return
   wait = { kind, reason, sent: false }
   await check($)
 }

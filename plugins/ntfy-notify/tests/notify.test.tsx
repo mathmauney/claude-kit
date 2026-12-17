@@ -159,3 +159,17 @@ test('detail "none" says only that a session is waiting', { options: { ...opts.o
   expect(posts[0]!.headers.Title).toBe('Claude')
   expect(posts[0]!.body).toBe('A session is waiting on you')
 })
+
+test('a short turn blocked on you still notifies: a blocked box is never quick back-and-forth', opts, async ($, on) => {
+  const clock = mock.clock(on, { now: 0 })
+  const posts = engine(on, { value: 600 })
+
+  // A background job wakes the session, it finds the AWS sign-in expired and stops at once.
+  await $.session.start(start)
+  await $.turn.start({ text: '<task-notification>', turnId: 't1' })
+  await clock.advance(1 * MIN)
+  await $.tool.call({ tool: 'mcp__ccd_turn__wrap_up', recap: 'AWS signed out.', ask: 'Run aws login?', blocked: true })
+
+  expect(posts.length).toBe(1)
+  expect(posts[0]!.body).toBe('Blocked: Run aws login?')
+})

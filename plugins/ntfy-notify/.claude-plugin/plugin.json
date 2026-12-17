@@ -1,6 +1,6 @@
 {
   "name": "ntfy-notify",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Pushes an ntfy notification when a long-running session gets blocked on you while you're away from the computer",
   "userConfig": {
     "url": {
@@ -30,7 +30,7 @@
     "minWorkMinutes": {
       "type": "number",
       "title": "Minimum working time (minutes)",
-      "description": "Only notify when the turn had been working this long before it got blocked.",
+      "description": "Only notify when the turn had been working this long before it started waiting. A next-step box marked blocked notifies regardless.",
       "default": 10
     },
     "idleMinutes": {
